@@ -264,6 +264,17 @@ body.retro #game,body.retro .hud{background:#000}
 body.retro .logo h1{font-family:"Courier New",monospace;background:none;color:#ffff55;filter:none;text-shadow:4px 4px 0 #aa0000}
 @media (max-height:640px){.logo{padding-top:4vh}.logo h1{font-size:44px}.mb.pri{padding:11px 16px}}
 @media (max-height:720px){.fire{width:66px;height:66px;right:8px;bottom:6px;opacity:.72}.fire span{font-size:30px}}
+
+.joy{display:none;position:absolute;left:0;bottom:0;padding:14px 22px calc(8px + env(safe-area-inset-bottom)) 14px;z-index:6;touch-action:none}
+body.joy-on .joy{display:block}
+.jb{position:relative;width:108px;height:108px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.05) 40%,rgba(255,255,255,.15));border:2px solid rgba(255,205,110,.5);box-shadow:0 4px 14px rgba(0,0,0,.5)}
+.jk{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:radial-gradient(circle at 35% 28%,#ffe08a,#d8901c 60%,#7a4308);box-shadow:0 3px 8px rgba(0,0,0,.6)}
+.jb i{position:absolute;left:50%;top:50%;width:0;height:0;margin:-6px -8px;border:8px solid transparent;border-top:0;border-bottom:11px solid rgba(255,225,150,.5)}
+.jb .a0{transform:translateY(-41px)}.jb .a1{transform:rotate(90deg) translateY(-41px)}.jb .a2{transform:rotate(180deg) translateY(-41px)}.jb .a3{transform:rotate(-90deg) translateY(-41px)}
+.joy[data-d="0"] .a0,.joy[data-d="1"] .a1,.joy[data-d="2"] .a2,.joy[data-d="3"] .a3{border-bottom-color:#ffd34d}
+body.joy-r .joy{left:auto;right:0;padding-left:22px;padding-right:14px}body.joy-r .fire{right:auto;left:16px}
+@media (max-height:720px){.jb{width:88px;height:88px}.jk{width:42px;height:42px;margin:-21px}.jb .a0{transform:translateY(-33px)}.jb .a1{transform:rotate(90deg) translateY(-33px)}.jb .a2{transform:rotate(180deg) translateY(-33px)}.jb .a3{transform:rotate(-90deg) translateY(-33px)}.joy{padding:10px 18px 6px 8px}.fire{opacity:.92}}
+body.retro .jb{border-color:#5555ff}body.retro .jk{background:#ffff55;box-shadow:none}
 </style>
 </head>
 <body>
@@ -286,7 +297,7 @@ body.retro .logo h1{font-family:"Courier New",monospace;background:none;color:#f
 <section class="screen" id="about"><div class="top"><button class="bk" data-back></button><h2 data-t="about"></h2></div><div class="body" id="abBody"></div></section>
 <section class="screen" id="game">
   <div class="hud"><button class="ib" id="gPause" aria-label="pause">⏸</button><div class="hmid"><div class="hl"><span class="l"><span id="gGems"></span><span id="gMon"></span><span id="gRel"></span></span><bdi id="gScore">0</bdi><span id="gLives"></span></div><div class="bar"><i class="p1" id="gB1"></i></div></div></div>
-  <div id="stage"><canvas id="cv"></canvas><div class="toast" id="toast"></div><div class="hint" id="hint"></div><button class="fire ready" id="fireBtn" aria-label="fire"><span>🔥</span></button></div>
+  <div id="stage"><canvas id="cv"></canvas><div class="toast" id="toast"></div><div class="hint" id="hint"></div><div class="joy" id="joy" role="application" aria-label="joystick"><div class="jb"><i class="a0"></i><i class="a1"></i><i class="a2"></i><i class="a3"></i><div class="jk" id="jk"></div></div></div><button class="fire ready" id="fireBtn" aria-label="fire"><span>🔥</span></button></div>
   <div class="pad" id="pad"><span></span><button data-d="0">▲</button><span></span><button data-d="3">◀</button><button data-d="s">■</button><button data-d="1">▶</button><span></span><button data-d="2">▼</button><button data-d="f" id="padFire">🔥</button></div>
 </section>
 <div class="snack" id="snack"></div>
@@ -382,7 +393,7 @@ function stepPlayer(S) {
   if (p.want >= 0) {
     if (!p.mov) { if (p.want !== p.dir || plCan(S, p.cx, p.cy, p.want)) plStart(S, p.want); }
     else if (!p.push && p.want !== p.dir) {
-      if (((p.want + 2) & 3) === p.dir || p.p < .3 && p.p > 0 && plCan(S, p.cx, p.cy, p.want)) { // turn back at once / forgive a slightly late turn
+      if (((p.want + 2) & 3) === p.dir || p.p < .42 && p.p > 0 && plCan(S, p.cx, p.cy, p.want)) { // turn back at once / forgive a slightly late turn
         var half = p.p >= .5; 
         if (((p.want + 2) & 3) === p.dir) { p.cx += DX[p.dir]; p.cy += DY[p.dir]; p.dir = p.want; if (p.dir & 1) p.face = p.dir; p.p = 1 - p.p; if (!half) { p.ghost = true; } }
         else p.back = true;
@@ -621,8 +632,8 @@ function fit(V, c, S) {
   var r = c.getBoundingClientRect(), dpr = Math.min(V.maxD || 2.5, window.devicePixelRatio || 1), w = Math.max(40, Math.round(r.width)), h = Math.max(40, Math.round(r.height));
   if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
   V.w = w; V.h = h; V.dpr = dpr;
-  V.cs = Math.min(w / W, h / (H + .9)); var ex = h - V.cs * H;
-  V.sky = Math.max(.9 * V.cs, Math.min(3 * V.cs, ex - 104)); V.sky = Math.min(V.sky, ex); V.ox = (w - V.cs * W) / 2; V.oy = V.sky;
+  var res = V.res && h > w ? V.res : 0; V.cs = Math.min(w / W, res ? (h - res) / (H + .5) : h / (H + .9)); var ex = h - V.cs * H;
+  V.sky = Math.max((res ? .5 : .9) * V.cs, Math.min(3 * V.cs, ex - (res ? res + 8 : 104))); V.sky = Math.min(V.sky, ex); V.ox = (w - V.cs * W) / 2; V.oy = V.sky;
 }
 function sync(V, S, style) {
   var k = [V.w, V.h, V.dpr, S.n, style].join();
@@ -1014,6 +1025,9 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "find_in": "קבור בשלב {n}",
   "hint_start": "החלק לכיוון שבו תרצה לחפור",
   "hint_tap": "הקשה קצרה עוצרת",
+  "s_joy": "ג׳ויסטיק (יחד עם החלקה)",
+  "s_joyr": "ג׳ויסטיק בצד ימין",
+  "hint_joy": "השתמש בג׳ויסטיק, או החלק על המסך",
   "hint_pad": "השתמש בחצים",
   "h2": "חפור מתחת לשק זהב — והוא ייפול על מה שמתחתיו",
   "h4": "סלעים לא נחפרים — רק פיצוץ שובר אותם",
@@ -1035,7 +1049,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "st_boss": "הבוס הובס",
   "time_bonus": "בונוס זמן",
   "best": "שיא",
-  "r1": "אתה נוהג במכונת חפירה. החלק על המסך כדי לבחור כיוון, והיא ממשיכה לבד. הקשה קצרה עוצרת.",
+  "r1": "אתה נוהג במכונת חפירה. החלק על המסך כדי לבחור כיוון, והיא ממשיכה לבד. הקשה קצרה עוצרת. אפשר גם להשתמש בג׳ויסטיק: עוזבים אותו והמכונה עוצרת.",
   "r2": "אסוף את כל היהלומים כדי לסיים את השלב. גם חיסול של כל המפלצות מסיים אותו.",
   "r3": "חפרת מתחת לשק זהב? הוא מתנדנד רגע ואז נופל. הוא מוחץ מפלצות — וגם אותך. אפשר לדחוף שק הצידה.",
   "r4": "שק שנפל לפחות שתי משבצות נשבר לערימת זהב: 500 נקודות. מהר, לפני שמפלצת תאכל אותה.",
@@ -1049,7 +1063,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "tut3t": "זהב מלמעלה",
   "tut4t": "אש ודובדבן",
   "tut5t": "אוצרות ומוזיאון",
-  "tut1b": "החלק על המסך לכיוון שבו תרצה לחפור. המכונה ממשיכה לבד, והקשה קצרה עוצרת אותה.",
+  "tut1b": "החלק על המסך לכיוון שבו תרצה לחפור. המכונה ממשיכה לבד, והקשה קצרה עוצרת אותה. אפשר גם להשתמש בג׳ויסטיק: עוזבים אותו והמכונה עוצרת.",
   "tut2b": "אסוף את כל היהלומים כדי לסיים שלב. 8 ברצף מהיר נותנים בונוס.",
   "tut3b": "חפור מתחת לשק זהב כשמפלצת רודפת אחריך, וברח. השק ייפול עליה.",
   "tut4b": "כפתור האש יורה קדימה ונטען מחדש. הדובדבן הופך אותך לצייד לכמה שניות.",
@@ -1169,6 +1183,9 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "find_in": "Buried in level {n}",
   "hint_start": "Swipe the way you want to dig",
   "hint_tap": "A short tap stops",
+  "s_joy": "Joystick (together with swiping)",
+  "s_joyr": "Joystick on the right side",
+  "hint_joy": "Use the joystick, or swipe the screen",
   "hint_pad": "Use the arrows",
   "h2": "Dig under a gold bag and it drops on whatever is below",
   "h4": "Rocks can’t be dug, only blasted",
@@ -1190,7 +1207,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "st_boss": "Boss defeated",
   "time_bonus": "Time bonus",
   "best": "Best",
-  "r1": "You drive a digging machine. Swipe to choose a direction and it keeps going. A short tap stops it.",
+  "r1": "You drive a digging machine. Swipe to choose a direction and it keeps going. A short tap stops it. You can also use the joystick: let go and it stops.",
   "r2": "Collect every gem to finish the level. Killing every monster finishes it too.",
   "r3": "Dug under a gold bag? It wobbles, then falls. It crushes monsters, and you too. You can push bags sideways.",
   "r4": "A bag that falls two squares or more breaks into gold worth 500 points. Hurry, before a monster eats it.",
@@ -1204,7 +1221,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "tut3t": "Gold from above",
   "tut4t": "Fire and cherry",
   "tut5t": "Treasures and museum",
-  "tut1b": "Swipe the way you want to dig. The machine keeps going, and a short tap stops it.",
+  "tut1b": "Swipe the way you want to dig. The machine keeps going, and a short tap stops it. You can also use the joystick: let go and it stops.",
   "tut2b": "Collect all the gems to finish a level. 8 in quick succession give a bonus.",
   "tut3b": "When a monster chases you, dig under a gold bag and run. The bag falls on it.",
   "tut4b": "The fire button shoots ahead and recharges. The cherry makes you the hunter for a few seconds.",
@@ -1324,6 +1341,9 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "find_in": "Спрятано на уровне {n}",
   "hint_start": "Проведи туда, куда копать",
   "hint_tap": "Короткое касание — стоп",
+  "s_joy": "Джойстик (вместе со свайпом)",
+  "s_joyr": "Джойстик справа",
+  "hint_joy": "Используй джойстик или свайп",
   "hint_pad": "Используй стрелки",
   "h2": "Подкопай мешок — он упадёт на того, кто внизу",
   "h4": "Камни не копаются — только взрываются",
@@ -1345,7 +1365,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "st_boss": "Босс побеждён",
   "time_bonus": "Бонус за время",
   "best": "Рекорд",
-  "r1": "Ты управляешь буровой машиной. Проведи пальцем — она едет сама. Короткое касание останавливает.",
+  "r1": "Ты управляешь буровой машиной. Проведи пальцем — она едет сама. Короткое касание останавливает. Можно и джойстиком: отпустил — машина встала.",
   "r2": "Собери все камни, чтобы пройти уровень. Или уничтожь всех монстров.",
   "r3": "Подкопал мешок? Он качнётся и упадёт. Давит монстров — и тебя. Мешки можно толкать вбок.",
   "r4": "Мешок, упавший на две клетки и больше, разбивается: золото на 500 очков. Успей раньше монстров.",
@@ -1359,7 +1379,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "tut3t": "Золото сверху",
   "tut4t": "Огонь и вишня",
   "tut5t": "Сокровища и музей",
-  "tut1b": "Проведи пальцем туда, куда копать. Машина едет сама, короткое касание её останавливает.",
+  "tut1b": "Проведи пальцем туда, куда копать. Машина едет сама, короткое касание её останавливает. Можно и джойстиком: отпустил — машина встала.",
   "tut2b": "Собери все камни. 8 подряд — бонус.",
   "tut3b": "Когда монстр гонится, пробеги под мешком. Он упадёт на монстра.",
   "tut4b": "Кнопка огня стреляет вперёд и перезаряжается. Вишня делает тебя охотником.",
@@ -1479,6 +1499,9 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "find_in": "Enterrado en el nivel {n}",
   "hint_start": "Desliza hacia donde quieras excavar",
   "hint_tap": "Un toque corto te detiene",
+  "s_joy": "Joystick (junto con deslizar)",
+  "s_joyr": "Joystick a la derecha",
+  "hint_joy": "Usa el joystick o desliza en la pantalla",
   "hint_pad": "Usa las flechas",
   "h2": "Excava bajo un saco y caerá sobre lo que haya debajo",
   "h4": "Las rocas no se excavan, solo explotan",
@@ -1500,7 +1523,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "st_boss": "Jefe derrotado",
   "time_bonus": "Bono de tiempo",
   "best": "Récord",
-  "r1": "Conduces una excavadora. Desliza para elegir dirección y sigue sola. Un toque corto la detiene.",
+  "r1": "Conduces una excavadora. Desliza para elegir dirección y sigue sola. Un toque corto la detiene. También puedes usar el joystick: al soltarlo, se detiene.",
   "r2": "Recoge todas las gemas para terminar. Eliminar a todos los monstruos también sirve.",
   "r3": "¿Excavaste bajo un saco? Se tambalea y cae. Aplasta monstruos, y a ti también. Puedes empujarlo de lado.",
   "r4": "Un saco que cae dos casillas o más se rompe en oro: 500 puntos. Corre, antes de que se lo coman.",
@@ -1514,7 +1537,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "tut3t": "Oro desde arriba",
   "tut4t": "Fuego y cereza",
   "tut5t": "Tesoros y museo",
-  "tut1b": "Desliza hacia donde quieras excavar. La máquina sigue sola y un toque corto la detiene.",
+  "tut1b": "Desliza hacia donde quieras excavar. La máquina sigue sola y un toque corto la detiene. También puedes usar el joystick: al soltarlo, se detiene.",
   "tut2b": "Recoge todas las gemas. 8 seguidas dan un bono.",
   "tut3b": "Si un monstruo te persigue, excava bajo un saco y huye. Le caerá encima.",
   "tut4b": "El botón de fuego dispara al frente y se recarga. La cereza te convierte en cazador.",
@@ -1634,6 +1657,9 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "find_in": "مدفون في المرحلة {n}",
   "hint_start": "اسحب باتجاه الحفر",
   "hint_tap": "نقرة قصيرة للتوقف",
+  "s_joy": "عصا التحكم (مع السحب)",
+  "s_joyr": "عصا التحكم على اليمين",
+  "hint_joy": "استخدم عصا التحكم أو اسحب على الشاشة",
   "hint_pad": "استخدم الأسهم",
   "h2": "احفر تحت كيس الذهب فيسقط على ما تحته",
   "h4": "الصخور لا تُحفر، بل تُفجَّر",
@@ -1655,7 +1681,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "st_boss": "هزيمة الزعيم",
   "time_bonus": "مكافأة الوقت",
   "best": "الأفضل",
-  "r1": "تقود آلة حفر. اسحب لاختيار الاتجاه وتستمر وحدها. نقرة قصيرة توقفها.",
+  "r1": "تقود آلة حفر. اسحب لاختيار الاتجاه وتستمر وحدها. نقرة قصيرة توقفها. يمكنك أيضًا استخدام عصا التحكم: اتركها فتتوقف الآلة.",
   "r2": "اجمع كل الجواهر لإنهاء المرحلة. القضاء على كل الوحوش ينهيها أيضًا.",
   "r3": "حفرت تحت كيس ذهب؟ يهتز ثم يسقط. يسحق الوحوش، وأنت أيضًا. يمكنك دفعه جانبًا.",
   "r4": "الكيس الذي يسقط مربعين أو أكثر ينكسر إلى ذهب بقيمة 500 نقطة. أسرع قبل أن يأكله وحش.",
@@ -1669,7 +1695,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "tut3t": "ذهب من الأعلى",
   "tut4t": "النار والكرزة",
   "tut5t": "كنوز ومتحف",
-  "tut1b": "اسحب باتجاه الحفر. الآلة تستمر وحدها، ونقرة قصيرة توقفها.",
+  "tut1b": "اسحب باتجاه الحفر. الآلة تستمر وحدها، ونقرة قصيرة توقفها. يمكنك أيضًا استخدام عصا التحكم: اتركها فتتوقف الآلة.",
   "tut2b": "اجمع كل الجواهر. ثماني متتالية تمنح مكافأة.",
   "tut3b": "عندما يطاردك وحش، احفر تحت كيس ذهب واهرب. سيسقط عليه.",
   "tut4b": "زر النار يطلق للأمام ويُعاد شحنه. الكرزة تجعلك الصياد لثوانٍ.",
@@ -1684,7 +1710,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
 <script>/* DigNest app shell (AppNest standard shell) */
 (function () {
 'use strict';
-var APP_VERSION = '0.1.0', E = window.DGE, R = window.DGR, KEY = 'dig_data';
+var APP_VERSION = '0.1.1', E = window.DGE, R = window.DGR, KEY = 'dig_data';
 var $ = function (id) { return document.getElementById(id); };
 
 /* ───── storage shim ───── */
@@ -1695,7 +1721,7 @@ var store = {
   del: function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; }
 };
 function defData() {
-  return { v: 1, stars: {}, best: {}, relics: {}, last: 1, tut: false, stats: { games: 0, kills: 0, gems: 0 }, set: { lang: 'he', theme: 'gold', style: 'modern', sound: true, music: true, vib: true, shake: true, ctrl: 'swipe', name: '' } };
+  return { v: 1, stars: {}, best: {}, relics: {}, last: 1, tut: false, stats: { games: 0, kills: 0, gems: 0 }, set: { lang: 'he', theme: 'gold', style: 'modern', sound: true, music: true, vib: true, shake: true, ctrl: 'swipe', joy: true, joyR: false, name: '' } };
 }
 var D = defData();
 try { var raw = store.get(KEY); if (raw) { var p = JSON.parse(raw); if (p && p.v === 1) D = merge(defData(), p); } } catch (e) {}
@@ -1723,7 +1749,7 @@ var THEMES = ['gold', 'emerald', 'ocean', 'ruby', 'day'];
 function applyTheme() {
   document.body.className = document.body.className.replace(/\bth-\w+/g, '').trim();
   if (D.set.theme !== 'gold') document.body.classList.add('th-' + D.set.theme);
-  document.body.classList.toggle('pad-on', D.set.ctrl === 'pad'); document.body.classList.toggle('retro', D.set.style === 'retro');
+  document.body.classList.toggle('pad-on', D.set.ctrl === 'pad'); document.body.classList.toggle('joy-on', !!D.set.joy && D.set.ctrl !== 'pad'); document.body.classList.toggle('joy-r', !!D.set.joyR); document.body.classList.toggle('retro', D.set.style === 'retro');
   var m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#0b0b0d';
 }
 
@@ -1881,7 +1907,7 @@ var G = (function () {
     hud(); hint(); run = true; last = performance.now(); acc = 0; cancelAnimationFrame(raf); raf = requestAnimationFrame(loop); music.duck(false); music.play(S.L.boss ? 'boss' : 'mine');
     toast(T('level', { n: lv }) + ' · ' + T('l' + lv), 1700);
   }
-  function hint() { var k = 'h' + n; $('hint').innerHTML = '<div>' + (n === 1 || !LANG.en[k] ? T(D.set.ctrl === 'pad' ? 'hint_pad' : 'hint_start') : T(k)) + '</div>' + (n === 1 && D.set.ctrl !== 'pad' ? '<small>' + T('hint_tap') + '</small>' : ''); $('hint').style.display = ''; }
+  function hint() { var k = 'h' + n; $('hint').innerHTML = '<div>' + (n === 1 || !LANG.en[k] ? T(D.set.ctrl === 'pad' ? 'hint_pad' : D.set.joy ? 'hint_joy' : 'hint_start') : T(k)) + '</div>' + (n === 1 && D.set.ctrl !== 'pad' ? '<small>' + T('hint_tap') + '</small>' : ''); $('hint').style.display = ''; }
   function toast(s, ms) { var e = $('toast'); e.textContent = s; e.classList.add('on'); clearTimeout(tT); tT = setTimeout(function () { e.classList.remove('on'); }, ms || 1500); }
   function hud() {
     $('gLives').innerHTML = [0, 1, 2].map(function (i) { return '<i class="hp' + (i < S.lives ? '' : ' off') + '"></i>'; }).join('');
@@ -1915,7 +1941,7 @@ var G = (function () {
       if (moved) { acc += dt; while (acc >= E.DT) { acc -= E.DT; E.step(S); } events(); fireUi(); }
       if (S.over && !endT) { endT = 1; hud(); if (S.over === 1) { sfx.win(); } else sfx.lose(); setTimeout(finish, S.over === 1 ? 900 : 500); }
     } else dt = 0;
-    V.calm = !D.set.shake; if (run || !modals.length || V.w !== Math.round($('cv').getBoundingClientRect().width)) R.draw($('cv'), V, S, D.set.style, ts / 1000, dt);
+    V.calm = !D.set.shake; V.res = D.set.ctrl === 'pad' ? 0 : D.set.joy ? (innerHeight > 720 ? 118 : 100) : innerHeight > 720 ? 100 : 78; if (run || !modals.length || V.w !== Math.round($('cv').getBoundingClientRect().width)) R.draw($('cv'), V, S, D.set.style, ts / 1000, dt);
   }
   function halt() { run = false; cancelAnimationFrame(raf); raf = 0; }
   function finish() {
@@ -1945,9 +1971,23 @@ var G = (function () {
   function setup() {
     var st = $('stage'), pid = null, sx, sy, t0, sw;
     st.addEventListener('pointerdown', function (e) { if (pid !== null || e.target.closest('button')) return; pid = e.pointerId; sx = e.clientX; sy = e.clientY; t0 = Date.now(); sw = false; try { st.setPointerCapture(pid); } catch (x) {} });
-    st.addEventListener('pointermove', function (e) { if (e.pointerId !== pid) return; var dx = e.clientX - sx, dy = e.clientY - sy, ax = Math.abs(dx), ay = Math.abs(dy), need = sw ? 22 : 16; if (Math.max(ax, ay) < need || Math.max(ax, ay) < 1.25 * Math.min(ax, ay)) return; turn(ax > ay ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0)); sx = e.clientX; sy = e.clientY; sw = true; });
+    st.addEventListener('pointermove', function (e) { if (e.pointerId !== pid) return; var dx = e.clientX - sx, dy = e.clientY - sy, ax = Math.abs(dx), ay = Math.abs(dy), need = sw ? 18 : 12; if (Math.max(ax, ay) < need || Math.max(ax, ay) < 1.25 * Math.min(ax, ay)) return; turn(ax > ay ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0)); sx = e.clientX; sy = e.clientY; sw = true; });
     function up(e) { if (e.pointerId !== pid) return; pid = null; if (!sw && e.type === 'pointerup' && Date.now() - t0 < 260 && S && run) E.stop(S); }
     st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+    // joystick: thumb direction = drive direction, letting go stops. Works side by side with swiping.
+    var jy = $('joy'), jid = null, jd = -1;
+    function jmove(e) {
+      var r = jy.firstElementChild.getBoundingClientRect(), R = r.width / 2, dx = e.clientX - r.left - R, dy = e.clientY - r.top - R, l = Math.hypot(dx, dy), m = Math.min(l, R * .55), ax = Math.abs(dx), ay = Math.abs(dy), d = jd;
+      $('jk').style.transform = l ? 'translate(' + dx / l * m + 'px,' + dy / l * m + 'px)' : '';
+      if (l < R * .22) return;
+      var keep = jd < 0 ? 1 : 1.22, horiz = jd >= 0 && jd % 2 ? ax * keep > ay : ax > ay * keep; // small dead band, so a diagonal thumb does not flicker
+      d = horiz ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+      if (d !== jd || !S || S.pl.want !== d) { if (d !== jd) vib(6); jd = d; jy.setAttribute('data-d', d); turn(d); }
+    }
+    function jend(e) { if (e && e.pointerId !== jid) return; jid = null; jd = -1; jy.removeAttribute('data-d'); $('jk').style.transform = ''; if (S && run) E.stop(S); }
+    jy.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); if (jid !== null) return; jid = e.pointerId; try { jy.setPointerCapture(jid); } catch (x) {} jmove(e); });
+    jy.addEventListener('pointermove', function (e) { if (e.pointerId === jid) { e.stopPropagation(); jmove(e); } });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (k) { jy.addEventListener(k, function (e) { e.stopPropagation(); jend(e); }); });
     $('fireBtn').addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); shoot(); });
     document.querySelectorAll('#pad button').forEach(function (b) { b.addEventListener('pointerdown', function (e) { e.preventDefault(); var d = b.getAttribute('data-d'); if (d === 'f') shoot(); else if (d === 's') { if (S) E.stop(S); } else turn(+d); }); });
     window.addEventListener('keydown', function (e) { if (cur() !== 'game' || modals.length) return; var d = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, KeyW: 0, KeyD: 1, KeyS: 2, KeyA: 3 }[e.code]; if (d != null) { turn(d); e.preventDefault(); } else if (e.code === 'Space' || e.code === 'F1') { shoot(); e.preventDefault(); } else if (e.code === 'KeyP' || e.code === 'Escape') pauseMenu(); });
@@ -1984,6 +2024,7 @@ function renderSettings() {
   h += '<div class="fld"><label>' + T('s_lang') + '</label><div class="chips">' + ['he', 'en', 'ru', 'es', 'ar'].map(function (l) { return chip('lang', l, s.lang === l, LANG[l].name); }).join('') + '</div></div>';
   h += '<div class="fld"><label>' + T('s_theme') + '</label><div class="chips">' + THEMES.map(function (l) { return chip('theme', l, s.theme === l, T('th_' + l)); }).join('') + '</div></div>';
   h += '<div class="fld"><label>' + T('s_ctrl') + '</label><div class="chips">' + chip('ctrl', 'swipe', s.ctrl === 'swipe', '👆 ' + T('ctrl_swipe')) + chip('ctrl', 'pad', s.ctrl === 'pad', '🎮 ' + T('ctrl_pad')) + '</div></div>';
+  if (s.ctrl !== 'pad') h += tg('joy', '🕹️', 's_joy') + (s.joy ? tg('joyR', '↔️', 's_joyr') : '');
   h += tg('sound', '🔊', 's_sound') + tg('music', '🎵', 's_music') + tg('vib', '📳', 's_vib') + tg('shake', '💥', 's_shake') + '</div>';
   h += '<div class="card"><button class="btn" id="sTut">📖 ' + T('s_tutorial') + '</button></div><div class="card"><label style="font-weight:700;display:block;margin-bottom:8px">' + T('s_backup') + '</label><div style="display:grid;gap:9px"><button class="btn" id="sExp">⬇️ ' + T('s_export') + '</button><button class="btn" id="sImp">⬆️ ' + T('s_import') + '</button></div></div><div class="card"><button class="btn bad" id="sReset">🗑️ ' + T('s_reset') + '</button></div>';
   $('setBody').innerHTML = h; $('sName').oninput = function () { D.set.name = this.value.trim(); save(); }; $('sTut').onclick = tutorial; $('sExp').onclick = exportBackup; $('sImp').onclick = function () { $('fileIn').click(); };
@@ -1991,7 +2032,7 @@ function renderSettings() {
 }
 document.addEventListener('click', function (e) {
   var b, k; ['lang', 'theme', 'ctrl', 'style'].forEach(function (a) { b = e.target.closest('[data-' + a + ']'); if (!b || !b.classList.contains('chip')) return; D.set[a] = b.getAttribute('data-' + a); save(); applyLang(); applyTheme(); renderSettings(); });
-  b = e.target.closest('[data-tog]'); if (b) { k = b.getAttribute('data-tog'); D.set[k] = !D.set[k]; save(); b.classList.toggle('on', D.set[k]); if (k === 'sound' && D.set.sound) sfx.click(); if (k === 'vib') vib(30); if (k === 'music') { if (D.set.music) music.resume(); else music.stop(); } }
+  b = e.target.closest('[data-tog]'); if (b) { k = b.getAttribute('data-tog'); D.set[k] = !D.set[k]; save(); b.classList.toggle('on', D.set[k]); if (k === 'joy' || k === 'joyR') { applyTheme(); renderSettings(); } if (k === 'sound' && D.set.sound) sfx.click(); if (k === 'vib') vib(30); if (k === 'music') { if (D.set.music) music.resume(); else music.stop(); } }
 });
 function exportBackup() {
   var data = JSON.stringify({ app: 'dignest', version: APP_VERSION, user: D.set.name || '', date: new Date().toISOString(), data: D }, null, 1);

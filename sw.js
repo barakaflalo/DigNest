@@ -20,7 +20,7 @@ CacheStorage.prototype.match=function(){return sm.apply(this,arguments).then(cle
 })();
 
 /* DigNest service worker — cache name comes from the app version (set by build.py) */
-var VERSION = 'dignest-0.1.0';
+var VERSION = 'dignest-0.1.1';
 var SHELL = ['./', './manifest.json', './icon-192.png', './icon-512.png', './privacy_policy.html'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));

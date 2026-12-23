@@ -327,7 +327,7 @@ body.retro .jb{border-color:#5555ff}body.retro .jk{background:#ffff55;box-shadow
 <div class="snack" id="snack"></div>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
 <script>/* =====================================================================
-   NestLink 1.2 — AppNest online multiplayer module (WebRTC via PeerJS)
+   NestLink 1.3 — AppNest online multiplayer module (WebRTC via PeerJS)
    One file, drop into any AppNest game. No server of our own:
    - a public PeerJS server only introduces the phones; game data, voice
      and voice messages then travel directly phone-to-phone.
@@ -343,6 +343,10 @@ body.retro .jb{border-color:#5555ff}body.retro .jk{background:#ffff55;box-shadow
         After a reconnect, if the other side already got more messages than we
         remember sending (we restored an older saved session), numbering continues
         after theirs instead of being silently ignored.
+   1.3: the room survives the host leaving the screen (sending the invite in WhatsApp!):
+        a lost line to the introduction server is not an error — we reconnect with the
+        same code and the same token, at once when the page is visible again. The code
+        never changes after it was shown. L.problem = null | 'nf' | 'slow' | 'net'.
    1.2: a guest who reloads the page returns to the same seat.
    1.2: fast(d) — live state for real-time games: goes out only on an open line, is not
         numbered, stored or re-sent (onFast). Use send() for anything that must arrive.
@@ -359,7 +363,7 @@ const NestLink = (() => {
   const unb64 = s => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
 
   function create(opt) {
-    const L = { status: 'off', lastErr: null, peer: null, conns: {}, retry: null, chunks: {}, calls: {}, audio: {}, mic: null, talking: false, openMic: false, rec: null, seen: {}, hb: {}, hbT: null };
+    const L = { status: 'off', lastErr: null, peer: null, conns: {}, retry: null, chunks: {}, calls: {}, audio: {}, mic: null, talking: false, openMic: false, rec: null, seen: {}, hb: {}, hbT: null, problem: null, fails: 0, idFails: 0, tried: 0, wanted: 0, hidden: 0 };
     let S = null;                                         // the session — owned and persisted by the game
     const ev = (k, ...a) => { try { opt[k] && opt[k](...a); } catch (e) { console.error(e); } };
     const persist = () => ev('persist', S);
@@ -379,26 +383,27 @@ const NestLink = (() => {
 
     /* ---------- starting ---------- */
     async function start(session) {
-      close(true); S = session; persist();
+      close(true); S = session; if (!S.token) S.token = uid() + uid(); persist(); L.tried = Date.now();
       L.hbT = setInterval(beat, 3000);                   // after close(), which clears it
       setStatus('connecting');
       if (!(await loadPeer())) { setStatus('error', 'load'); return false; }
-      const peer = L.peer = new Peer(isHost() ? roomId(S.code) : undefined, peerOpts());
+      const peer = L.peer = new Peer(isHost() ? roomId(S.code) : undefined, Object.assign(peerOpts(), { token: S.token }));
       peer.on('open', id => {
+        L.fails = 0; L.idFails = 0; if (L.problem === 'net') L.problem = null;
         S.pid = id; if (isHost()) { const me = rosterEntry(0); if (me) { me.pid = id; me.online = true; } }
-        persist(); setStatus(isHost() ? 'waiting' : 'connecting'); if (!isHost()) connectHost();
+        persist(); if (!isOpen()) { setStatus(isHost() ? 'waiting' : 'connecting'); if (!isHost()) connectHost(); }
       });
       peer.on('connection', c => { if (isHost()) attach(c, null); });
       peer.on('call', onCall);
-      peer.on('disconnected', () => setTimeout(() => { try { if (L.peer === peer && !peer.destroyed) peer.reconnect(); } catch (e) {} }, 1500));
+      peer.on('disconnected', () => setTimeout(() => { if (L.peer === peer) revive(); }, 1200));
       peer.on('error', e => {
         const t = e && e.type;
-        if (t === 'unavailable-id') {                     // room id still held (e.g. after reload) — new code while nobody joined, else retry
-          if (S.roster.length < 2) { S.code = genCode(); persist(); ev('onCode', S.code); }
-          setTimeout(() => start(S), S.roster.length < 2 ? 300 : 4000); return;
+        if (t === 'unavailable-id') {                     // someone else holds the id
+          if (++L.idFails > 8 && S.roster.length < 2) { L.idFails = 0; S.code = genCode(); persist(); ev('onCode', S.code); }
+          return;                                         // beat() starts again with the same code
         }
-        if (t === 'peer-unavailable') { setStatus('notfound', 'nf'); scheduleRetry(); return; }
-        if (/network|server-error|socket/.test(t || '')) setStatus('error', 'net');
+        if (t === 'peer-unavailable') { L.wanted = 0; L.problem = 'nf'; setStatus('notfound', 'nf'); scheduleRetry(); return; }
+        if (/network|server-error|socket/.test(t || '')) { if (++L.fails > 3) L.problem = 'net'; if (!isOpen()) setStatus('connecting', 'net'); }
       });
       return true;
     }
@@ -407,8 +412,23 @@ const NestLink = (() => {
     }
     function join(code) { let id = uid(); try { const k = 'nl_' + code.toUpperCase(); id = sessionStorage.getItem(k) || id; sessionStorage.setItem(k, id); } catch (e) {} return start({ role: 'guest', code: code.toUpperCase(), seat: null, cid: id, roster: [], links: {} }); }
     function resume(session) { return start(session); }
-    function scheduleRetry() { clearTimeout(L.retry); if (S && !isHost() && !(L.conns[0] && L.conns[0].open)) L.retry = setTimeout(connectHost, 3000); }
-    function connectHost() { if (!L.peer || L.peer.destroyed || (L.conns[0] && L.conns[0].open)) return; attach(L.peer.connect(roomId(S.code), { reliable: true, serialization: 'json' }), 0); scheduleRetry(); }
+    function revive() {                                   // line to the introduction server is down → bring it back, same id
+      const p = L.peer; if (!S || !p) return;
+      if (p.destroyed || (!p.open && !p.disconnected && Date.now() - L.tried > 15000)) { if (!isOpen()) start(S); return; }
+      if (p.disconnected) { L.tried = Date.now(); try { p.reconnect(); } catch (e) {} }
+    }
+    function wake() {                                     // the page is on screen again, or the network is back
+      if (!S || !L.peer) return;
+      const away = L.hidden ? Date.now() - L.hidden : 99999, p = L.peer; L.hidden = 0;
+      if (away > 8000 && !p.destroyed && p.open) { try { p.disconnect(); } catch (e) {} }   // the socket may be dead without knowing it
+      revive(); if (!isHost() && !isOpen()) scheduleRetry();
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => { if (document.hidden) L.hidden = Date.now(); else wake(); });
+      window.addEventListener('online', wake);
+    }
+    function scheduleRetry() { clearTimeout(L.retry); if (S && !isHost() && !(L.conns[0] && L.conns[0].open)) L.retry = setTimeout(connectHost, L.wanted ? 9000 : 3000); }
+    function connectHost() { if (!L.peer || L.peer.destroyed || (L.conns[0] && L.conns[0].open)) return; if (!L.peer.open) { revive(); L.wanted = 0; scheduleRetry(); return; } if (!L.wanted) L.wanted = Date.now(); else if (Date.now() - L.wanted > 17000) { L.problem = 'slow'; setStatus('connecting', 'slow'); } attach(L.peer.connect(roomId(S.code), { reliable: true, serialization: 'json' }), 0); scheduleRetry(); }
 
     /* ---------- connections ---------- */
     function attach(c, seat) {
@@ -439,7 +459,7 @@ const NestLink = (() => {
           rawTo(mySeat, { t: 'hi', seat: mySeat, have: link(mySeat).lastIn, roster: S.roster, v: opt.version, hb: 1 });
           link(mySeat).out.filter(x => x.seq > (m.have || 0)).forEach(x => rawTo(mySeat, x));
           if (m.v && opt.version && m.v.split('.')[0] !== opt.version.split('.')[0]) ev('onVersion', m.v);
-          persist(); broadcastRoster(); setStatus('open'); callEveryone();
+          L.problem = null; persist(); broadcastRoster(); setStatus('open'); callEveryone();
           return;
         }
         if (!isHost() && m.t === 'hi') {
@@ -448,7 +468,7 @@ const NestLink = (() => {
           persist();
           link(0).out.filter(x => x.seq > (m.have || 0)).forEach(x => rawTo(0, x));
           if (m.v && opt.version && m.v.split('.')[0] !== opt.version.split('.')[0]) ev('onVersion', m.v);
-          clearTimeout(L.retry); setStatus('open'); ev('onRoster', S.roster); callEveryone(); return;
+          clearTimeout(L.retry); L.wanted = 0; L.problem = null; setStatus('open'); ev('onRoster', S.roster); callEveryone(); return;
         }
         if (m.t === 'full') { setStatus('full', 'full'); close(true); return; }
         onData(m, isHost() ? mySeat : 0);
@@ -577,7 +597,7 @@ const NestLink = (() => {
        Peers on 1.0 never ping, so they are never dropped by mistake. */
     function beat() {
       if (!S) return;
-      const now = Date.now();
+      const now = Date.now(); revive();
       for (const k in L.conns) {
         const s = +k; rawTo(s, { t: 'ping' });
         if (!L.hb[s] || now - (L.seen[s] || now) < 10000) continue;
@@ -602,7 +622,7 @@ const NestLink = (() => {
 
     return {
       host, join, resume, close, send, sendTo, fast, emoji, isOpen, talk, setOpenMic, recStart, recStop,
-      get status() { return L.status; }, get error() { return L.lastErr; }, get session() { return S; },
+      get status() { return L.status; }, get error() { return L.lastErr; }, get problem() { return L.problem; }, get session() { return S; },
       get seat() { return S ? S.seat : null; }, get roster() { return S ? S.roster : []; },
       get micReady() { return !!L.mic; }, get talking() { return L.talking; }, get openMic() { return L.openMic; }, get recording() { return !!L.rec; },
       inviteURL: () => location.origin + location.pathname + '?join=' + (S ? S.code : ''),
@@ -1878,6 +1898,10 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "a_skins_d": "קנה את כל צבעי המכונה",
   "r17": "באונליין פותחים חדר ושולחים קישור לחבר. בתחרות: יהלום שווה נקודה, מפלצת 2, ערימת זהב 3, והתיבה 5. פסילה מורידה 2, וכדור אש מקפיא את היריב לרגע.",
   "r18": "האתגר היומי זהה לכולם ומתחלף כל יום. ימים ברצף מגדילים את הפרס. על הישגים (🏆 בבית) מקבלים מטבעות.",
+  "on_keep": "אחרי ששלחת את ההזמנה חזור לכאן. החבר מתחבר כשהמשחק פתוח אצלך על המסך.",
+  "on_search": "מחפשים את החדר… בדוק שהקוד נכון, ובקש מהחבר שהמשחק יהיה פתוח אצלו על המסך. נתחבר לבד.",
+  "on_slow": "החדר נמצא, אבל הרשת לא נותנת לטלפונים להתחבר ישירות. נסו ששניכם תהיו על Wi-Fi.",
+  "on_net": "אין כרגע קשר לשרת החיבור. ממשיכים לנסות…",
   "fire": "ירי",
   "share_text": "{name} מזמין אותך לחפור ב-DigNest:",
   "share_anon": "בוא לחפור איתי ב-DigNest:",
@@ -2258,6 +2282,10 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "a_skins_d": "Own every digger colour",
   "r17": "Online: open a room and send your friend the link. In a versus match a gem is 1 point, a monster 2, a gold pile 3 and the chest 5. Losing a life costs 2, and a fireball freezes your rival for a moment.",
   "r18": "The daily challenge is the same for everybody and changes every day. A streak grows the prize. Achievements (🏆 on the home screen) pay coins.",
+  "on_keep": "After sending the invite, come back here. Your friend connects while the game is on your screen.",
+  "on_search": "Looking for the room… Check the code, and ask your friend to have the game open on the screen. We’ll connect by ourselves.",
+  "on_slow": "The room was found, but the network blocks a direct connection. Try with both phones on Wi-Fi.",
+  "on_net": "Can’t reach the connection server right now. Still trying…",
   "fire": "Fire",
   "share_text": "{name} invites you to dig in DigNest:",
   "share_anon": "Come dig with me in DigNest:",
@@ -2638,6 +2666,10 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "a_skins_d": "Купи все цвета машины",
   "r17": "Онлайн: открой комнату и отправь ссылку другу. В дуэли камень — 1 очко, монстр — 2, золото — 3, сундук — 5. Гибель отнимает 2, а огонь ненадолго замораживает соперника.",
   "r18": "Испытание дня одинаково для всех и меняется каждый день. Серия увеличивает приз. За достижения (🏆) дают монеты.",
+  "on_keep": "Отправив приглашение, вернись сюда. Друг подключится, пока игра открыта на твоём экране.",
+  "on_search": "Ищем комнату… Проверь код и попроси друга открыть игру на экране. Подключимся сами.",
+  "on_slow": "Комната найдена, но сеть не даёт соединиться напрямую. Попробуйте оба через Wi-Fi.",
+  "on_net": "Нет связи с сервером. Пробуем ещё…",
   "fire": "Огонь",
   "share_text": "{name} зовёт тебя копать в DigNest:",
   "share_anon": "Копай со мной в DigNest:",
@@ -3018,6 +3050,10 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "a_skins_d": "Compra todos los colores",
   "r17": "En línea: abre una sala y envía el enlace. En el duelo una gema vale 1 punto, un monstruo 2, el oro 3 y el cofre 5. Perder una vida resta 2, y tu fuego congela al rival un momento.",
   "r18": "El reto diario es igual para todos y cambia cada día. La racha aumenta el premio. Los logros (🏆) dan monedas.",
+  "on_keep": "Tras enviar la invitación, vuelve aquí. Tu amigo se conecta con el juego abierto en tu pantalla.",
+  "on_search": "Buscando la sala… Revisa el código y pide a tu amigo que tenga el juego abierto en pantalla. Nos conectaremos solos.",
+  "on_slow": "La sala existe, pero la red impide la conexión directa. Probad los dos con Wi-Fi.",
+  "on_net": "No hay conexión con el servidor. Seguimos intentando…",
   "fire": "Fuego",
   "share_text": "{name} te invita a excavar en DigNest:",
   "share_anon": "Ven a excavar conmigo en DigNest:",
@@ -3398,6 +3434,10 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "a_skins_d": "اشترِ كل ألوان الآلة",
   "r17": "عبر الإنترنت: افتح غرفة وأرسل الرابط. في المنافسة الجوهرة نقطة، والوحش 2، والذهب 3، والصندوق 5. فقدان روح يخصم 2، وكرة النار تجمّد المنافس لحظة.",
   "r18": "التحدي اليومي واحد للجميع ويتغير كل يوم. التتابع يزيد الجائزة. الإنجازات (🏆) تمنح عملات.",
+  "on_keep": "بعد إرسال الدعوة ارجع إلى هنا. يتصل صديقك عندما تكون اللعبة مفتوحة على شاشتك.",
+  "on_search": "نبحث عن الغرفة… تحقق من الرمز واطلب من صديقك فتح اللعبة على الشاشة. سنتصل تلقائيًا.",
+  "on_slow": "وُجدت الغرفة لكن الشبكة تمنع الاتصال المباشر. جرّبا كلاكما عبر Wi-Fi.",
+  "on_net": "لا اتصال بالخادم الآن. نواصل المحاولة…",
   "fire": "إطلاق",
   "share_text": "{name} يدعوك للحفر في DigNest:",
   "share_anon": "تعال احفر معي في DigNest:",
@@ -3408,7 +3448,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
 <script>/* DigNest app shell (AppNest standard shell) */
 (function () {
 'use strict';
-var APP_VERSION = '0.5.0', E = window.DGE, R = window.DGR, KEY = 'dig_data';
+var APP_VERSION = '0.5.1', E = window.DGE, R = window.DGR, KEY = 'dig_data';
 var $ = function (id) { return document.getElementById(id); };
 
 /* ───── storage shim ───── */
@@ -3581,10 +3621,10 @@ var Net = {
   ensure: function () {
     if (this.link) return this.link; var self = this;
     this.link = NestLink.create({
-      app: 'dignest', version: APP_VERSION, maxPlayers: 2, name: function () { return D.set.name || ''; }, persist: function () {},
+      app: 'dignest', version: APP_VERSION, maxPlayers: 2, name: function () { return D.set.name || ''; }, persist: function (s) { try { if (s && s.role === 'host') localStorage.setItem('dig_room', JSON.stringify({ code: s.code, token: s.token, cid: s.cid, t: Date.now() })); } catch (e) {} },
       onStatus: function (st) {
         self.status = st;
-        if (['notfound', 'full', 'error'].indexOf(st) >= 0) { self.lastFail = st; setTimeout(function () { if (self.status === st && !G.net()) { self.leave(); self.render(); } }, 0); }
+        if (st === 'full' || st === 'error') { self.lastFail = st; setTimeout(function () { if (self.status === st && !G.net()) { self.leave(); self.render(); } }, 0); }
         else if (st === 'open') { self.lastFail = null; var g = G.net(); if (g) g.ver = -1; if (!self.isHost()) self.send({ k: 'hi', inG: !!G.net(), skin: D.skin, up: D.up, name: D.set.name || '' }); }
         self.render();
       },
@@ -3599,14 +3639,18 @@ var Net = {
   send: function (m) { if (this.link) try { this.link.send(m); } catch (e) {} }, fast: function (m) { if (this.link) try { return this.link.fast(m); } catch (e) {} return false; },
   onMessage: function (m) {
     if (!m) return;
-    if (m.k === 'hi') { this.guest = { skin: R.SKIN[m.skin] ? m.skin : 'blue', up: m.up || {}, name: String(m.name || '').slice(0, 14) }; var g = G.net(); if (g && g.role === 'host' && !g.done && !m.inG) { this.send(Object.assign({}, g.msg, { resume: 1 })); g.ver = -1; } return; }
+    if (m.k === 'hi') { this.guest = { skin: R.SKIN[m.skin] ? m.skin : 'blue', up: m.up || {}, name: String(m.name || '').slice(0, 14) }; var g = G.net(); if (!g && m.inG) this.send({ k: 'bye' }); if (g && g.role === 'host' && !g.done && !m.inG) { this.send(Object.assign({}, g.msg, { resume: 1 })); g.ver = -1; } return; }
     if (m.k === 'start') { while (modals.length) closeModal(); m.role = 'guest'; G.start(0, null, m); return; }
     if (m.k === 'end') { while (modals.length) closeModal(); G.endNet(m); return; }
     if (m.k === 'bye') { G.friendLeft(); return; }
   },
   isHost: function () { return !!(this.link && this.link.session && this.link.session.role === 'host'); },
   host: function () { this.lastFail = null; this.ensure().host(); this.render(); }, join: function (c) { this.lastFail = null; this.ensure().join(c); this.render(); },
-  leave: function () { if (this.link) { try { this.link.close(); } catch (e) {} this.link = null; } this.status = 'off'; this.roster = []; this.guest = null; },
+  restore: function () { // Android closed the page while the invite was being sent: same room, same code
+    var r = null; try { r = JSON.parse(localStorage.getItem('dig_room')); } catch (e) {} if (!r || !r.code || Date.now() - r.t > 300000) return false;
+    this.ensure().resume({ role: 'host', code: r.code, token: r.token, seat: 0, cid: r.cid, roster: [{ seat: 0, name: D.set.name || '', online: true, cid: null, voice: false }], links: {} }); return true;
+  },
+  leave: function () {  if (this.link) { try { this.link.close(); } catch (e) {} this.link = null; } try { localStorage.removeItem('dig_room'); } catch (e) {} this.status = 'off'; this.roster = []; this.guest = null; },
   begin: function (o) { // host only: the same description goes to both phones
     var g = this.guest || { skin: 'blue', up: {}, name: '' }, sk = g.skin === D.skin ? (D.skin === 'blue' ? 'gold' : 'blue') : g.skin;
     var m = Object.assign({ k: 'start', mode: D.onMode, d: 1, round: 1, wins: [0, 0], score: 0, lives: 5 + (D.up.life || 0) + (g.up.life || 0), diff: D.set.diff, skins: [D.skin, sk], names: [(D.set.name || '').slice(0, 14), g.name], ups: [D.up, g.up] }, o); m.seed = (Math.random() * 1e6) | 0;
@@ -3625,11 +3669,11 @@ function renderOnline() {
     if (['notfound', 'full', 'error'].indexOf(Net.lastFail) >= 0) h += '<div class="card" style="color:var(--bad)">' + T('on_' + (Net.lastFail === 'error' ? 'err' : Net.lastFail)) + '</div>';
     if (D.online.w || D.online.l || D.online.floor) h += '<p class="mut" style="text-align:center">⚔️ 🏆 <bdi>' + D.online.w + '</bdi> · 💥 <bdi>' + D.online.l + '</bdi> &nbsp; 🤝 ' + T('co_best') + ' <bdi>' + (D.online.floor || 0) + '</bdi></p>';
   } else {
-    var seats = Net.roster.length ? Net.roster : [{ seat: 0, name: D.set.name, online: true }], ready = st === 'open' && Net.roster.filter(function (p) { return p.online; }).length >= 2;
-    h += '<div class="card" style="text-align:center"><div class="mut">' + T('on_code') + '</div><div class="ncode" dir="ltr">' + esc(sess.code || '') + '</div>' + (isHost ? '<div class="row" style="margin-top:10px"><button class="btn sm" id="nWa" style="flex:1">💬 ' + T('on_invite') + '</button><button class="btn sm" id="nCp" style="flex:1">🔗 ' + T('on_copy') + '</button></div>' : '') + '</div><div class="card">';
+    var seats = Net.roster.length ? Net.roster : isHost ? [{ seat: 0, name: D.set.name, online: true }] : [{ seat: 0, name: '', online: false }, { seat: 1, name: D.set.name, online: true }], ready = st === 'open' && Net.roster.filter(function (p) { return p.online; }).length >= 2;
+    h += '<div class="card" style="text-align:center"><div class="mut">' + T('on_code') + '</div><div class="ncode" dir="ltr">' + esc(sess.code || '') + '</div>' + (isHost ? '<div class="row" style="margin-top:10px"><button class="btn sm" id="nWa" style="flex:1">💬 ' + T('on_invite') + '</button><button class="btn sm" id="nCp" style="flex:1">🔗 ' + T('on_copy') + '</button></div><p class="mut" style="margin:10px 0 0">' + T('on_keep') + '</p>' : '') + '</div><div class="card">';
     seats.forEach(function (p) { var ro = T(p.seat === 0 ? 'seat_host' : 'seat_guest'); h += '<div class="seat"><span class="dot ' + (p.online ? 'on' : '') + '"></span><b>' + esc(p.name || ro) + '</b><span class="mut">' + ro + (p.voice ? ' 🎙' : '') + '</span></div>'; });
     if (seats.length < 2) h += '<div class="seat" style="opacity:.6"><span class="dot"></span>' + T('seat_empty') + '</div>';
-    h += '<p class="mut" style="margin:8px 0 0">' + ({ connecting: T('on_connecting'), waiting: T('on_waiting'), open: T('on_open'), reconnecting: T('on_reconn') }[st] || '') + '</p></div>';
+    h += '<p class="mut" style="margin:8px 0 0">' + ({ connecting: T('on_connecting'), waiting: T('on_waiting'), open: T('on_open'), reconnecting: T('on_reconn'), notfound: T('on_search') }[st] || '') + '</p>' + (st !== 'open' && (L.problem === 'slow' || L.problem === 'net') ? '<p style="margin:8px 0 0;font-weight:700;color:var(--acc)">' + T('on_' + L.problem) + '</p>' : '') + '</div>';
     if (isHost) h += '<div class="modes">' + [['co', '🤝'], ['duel', '⚔️']].map(function (m) { return '<button class="card mode ' + (D.onMode === m[0] ? 'sel' : '') + '" data-mode="' + m[0] + '"><b>' + m[1] + ' ' + T('md_' + m[0]) + '</b><span class="mut">' + T('md_' + m[0] + '_d') + '</span></button>'; }).join('') + '</div><p class="mut" style="text-align:center;margin:0 0 10px">' + T('s_diff') + ': ' + DIFI[D.set.diff] + ' ' + T('diff' + D.set.diff) + '</p><button class="btn pri" id="nStart" ' + (ready ? '' : 'disabled') + '>⛏️ ' + T('start') + '</button>';
     else h += '<p style="text-align:center;font-weight:700">' + T('on_wait_host') + '</p>';
     h += '<div class="voice"><button id="vPtt">🎙 ' + T('v_ptt') + '</button><button id="vOpen" class="' + (L.openMic ? 'dn' : '') + '">🔓 ' + T('v_open') + '</button><button id="vRec">⏺ ' + T('v_msg') + '</button></div><p class="mut" id="talking" style="text-align:center;min-height:18px"></p><p class="mut" style="text-align:center;font-size:12.5px">' + T('v_privacy') + '</p><button class="btn bad" id="nLeave" style="margin-top:6px">' + T('on_leave') + '</button>';
@@ -3963,7 +4007,7 @@ function renderAbout() {
   $('aShare').onclick = function () { var txt = D.set.name ? T('share_text', { name: D.set.name }) : T('share_anon'), url = location.href.split('#')[0]; if (navigator.share) navigator.share({ title: 'DigNest', text: txt, url: url }).catch(function () {}); else openUrl('https://wa.me/?text=' + encodeURIComponent(txt + ' ' + url)); };
   $('aFb').onclick = function () { location.href = 'mailto:appnest55@gmail.com?subject=' + encodeURIComponent('DigNest ' + APP_VERSION + (D.set.name ? ' · ' + D.set.name : '')); }; $('aGuide').onclick = tutorial; $('aPriv').onclick = function () { openUrl('privacy_policy.html'); };
 }
-function openUrl(u) { var w = window.open(u, '_blank'); if (!w) location.href = u; }
+function openUrl(u) { var a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); } // never leaves this page: an open room lives here
 
 function tutorial() {
   var i = 1, m = modal('', { cls: 'tut', dismiss: false, onClose: function () { D.tut = true; save(); } }), A = R.ART;
@@ -3980,7 +4024,7 @@ $('hStyle').onclick = function () { setStyle(); sfx.click(); homeStyleBtn(); sna
 $('hEnd').onclick = function () { sfx.click(); G.endless(); }; $('hSet').onclick = function () { sfx.click(); go('settings'); }; $('hAbout').onclick = function () { sfx.click(); go('about'); };
 migrate(); checkAch(true); G.setup(); applyTheme(); applyLang(); show('home'); syncHistory(); if (!D.tut) setTimeout(tutorial, 400);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
-(function () { var sp = new URLSearchParams(location.search), qj = sp.get('join'); if (!qj) return; D.tut = true; setTimeout(function () { go('online'); Net.join(qj); try { sp.delete('join'); history.replaceState(history.state, '', location.pathname + (sp.toString() ? '?' + sp : '')); } catch (e) {} }, 60); })();
+(function () { var sp = new URLSearchParams(location.search), qj = sp.get('join'); if (!qj) { if (Net.restore()) setTimeout(function () { go('online'); }, 60); return; } D.tut = true; setTimeout(function () { go('online'); Net.join(qj); try { sp.delete('join'); history.replaceState(history.state, '', location.pathname + (sp.toString() ? '?' + sp : '')); } catch (e) {} }, 60); })();
 window.__dg = { prevDay: prevDay, Net: Net, D: function () { return D; }, G: G, E: E, T: T, go: go, back: goBack, nav: function () { return nav; }, modals: function () { return modals.length; }, music: music };
 })();
 </script>

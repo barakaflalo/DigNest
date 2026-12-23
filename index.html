@@ -612,7 +612,8 @@ const NestLink = (() => {
     function seqTo(seat, d, from, priv) {
       const lk = link(seat), m = { t: 'm', seq: ++lk.seq, from, d }; if (priv) m.p = 1;
       lk.out.push(m); if (lk.out.length > 300) lk.out.splice(0, lk.out.length - 300);
-      rawTo(seat, m);
+      rawTo(seat, m); const c = L.conns[seat];
+      if (c && c.relay) [350, 900, 1700].forEach(ms => setTimeout(() => { if (L.conns[seat] === c) rawTo(seat, m); }, ms));   // a relay may drop one; copies are ignored by number
     }
     function send(d) {                                    // reliable, ordered, reaches every other player
       if (!S) return;
@@ -878,7 +879,7 @@ function mkBag(S, x, y) { return { id: S.id = (S.id || 0) + 1, x: x, y: y, fy: y
 function open(S, x, y, d) { var c = y * W + x; if (d === 1) S.er[c] = 1; else if (d === 3) S.er[c - 1] = 1; else if (d === 2) S.ed[c] = 1; else S.ed[c - W] = 1; }
 function isOpen(S, x, y, d) { if (!inb(x + DX[d], y + DY[d])) return false; var c = y * W + x; return !!(d === 1 ? S.er[c] : d === 3 ? S.er[c - 1] : d === 2 ? S.ed[c] : S.ed[c - W]); }
 function bagAt(S, x, y) { for (var i = 0; i < S.bags.length; i++) { var b = S.bags[i]; if (b.x === x && (b.st === 2 ? Math.abs(b.fy - y) < .7 : b.y === y)) return b; } return null; }
-function pos(e) { return [e.cx + DX[e.dir] * e.p, e.cy + DY[e.dir] * e.p]; }
+function pos(e) { return [e.cx + DX[e.dir] * e.p + (e.ex || 0), e.cy + DY[e.dir] * e.p + (e.ey || 0)]; } // ex, ey: only on the phone that joined, a correction that fades out
 function ev(S, k, x, y, v) { S.ev.push({ k: k, x: x, y: y, v: v, p: S.pl.i }); }
 function add(S, n, x, y) { S.score += n; ev(S, 'pts', x, y, n); }
 
@@ -1153,10 +1154,10 @@ function tail(S) {
   if (!S.boss && (S.gems <= 0 || S.killed >= S.L.tot && S.mode !== 'duel')) win(S);
 }
 function touch(S, p) {
-  var q = pos(p), i;
+  var q = pos(p), i, lag = p.lag ? .14 : 0; // over the relay the friend sees monsters a moment late, so a near miss counts as a miss
   if (S.cherry) { if (Math.hypot(q[0] - S.cherry.x, q[1] - S.cherry.y) < .7) { S.bonus = 9 + 2 * (S.up.cherry || 0); S.eat = 0; add(S, 1000, q[0], q[1]); ev(S, 'bonus', q[0], q[1]); S.cherry = null; } }
-  for (i = S.en.length - 1; i >= 0; i--) { var e = S.en[i]; if (e.born > 0) continue; var r = pos(e); if (Math.hypot(r[0] - q[0], r[1] - q[1]) < .66) { if (S.bonus > 0) killEnemy(S, e, 'eat'); else if (p.inv <= 0) { diePlayer(S, 'mon'); return; } } }
-  if (S.boss && !S.boss.dead && S.boss.stun <= 0 && p.inv <= 0) { r = pos(S.boss); if (Math.hypot(r[0] - q[0], r[1] - q[1]) < 1.05) { diePlayer(S, 'boss'); return; } }
+  for (i = S.en.length - 1; i >= 0; i--) { var e = S.en[i]; if (e.born > 0) continue; var r = pos(e); if (Math.hypot(r[0] - q[0], r[1] - q[1]) < .66 - (S.bonus > 0 ? 0 : lag)) { if (S.bonus > 0) killEnemy(S, e, 'eat'); else if (p.inv <= 0) { diePlayer(S, 'mon'); return; } } }
+  if (S.boss && !S.boss.dead && S.boss.stun <= 0 && p.inv <= 0) { r = pos(S.boss); if (Math.hypot(r[0] - q[0], r[1] - q[1]) < 1.05 - lag) { diePlayer(S, 'boss'); return; } }
 }
 /* two players: nobody waits for the other. together = shared lives, duel = points on a clock */
 function step2(S) {
@@ -1189,7 +1190,7 @@ function genDuel(seed, w) {
 function r2(v) { return Math.round(v * 100) / 100; }
 function snap(S, full, evs) {
   var m = { t: r2(S.t), g: S.gems, kl: S.killed, lv: S.lives, sc: S.score, ov: S.over, bo: r2(S.bonus), rl: S.relic ? 1 : 0, de: S.deaths, ev: evs.map(function (e) { return [e.k, r2(e.x || 0), r2(e.y || 0), e.v === undefined ? 0 : e.v, e.p]; }),
-    p: S.pls.map(function (p) { return [p.cx, p.cy, p.dir, p.face, r2(p.p), p.mov ? 1 : 0, p.dig ? 1 : 0, r2(p.inv), r2(p.dead), r2(p.fz), r2(p.fireT), p.shield, p.pts, p.got, p.back ? 1 : 0]; }),
+    p: S.pls.map(function (p) { return [p.cx, p.cy, p.dir, p.face, r2(p.p), p.mov ? 1 : 0, p.dig ? 1 : 0, r2(p.inv), r2(p.dead), r2(p.fz), r2(p.fireT), p.shield, p.pts, p.got, p.back ? 1 : 0, p.push ? p.push.id : 0]; }),
     e: S.en.map(function (e) { return [e.id, e.cx, e.cy, e.dir, r2(e.p), e.type, r2(e.born), r2(e.ph), e.mov ? 1 : 0]; }),
     b: S.bags.map(function (b) { return [b.id, b.x, b.y, r2(b.fy), b.st, r2(b.ox), r2(b.oy), b.ice ? 1 : 0]; }), gd: S.gold.map(function (g) { return [g.x, g.y, r2(g.t)]; }), s: S.shots.map(function (s) { return [r2(s.x), r2(s.y), s.d]; }), f: S.frost.map(function (f) { return [r2(f.x), r2(f.y), r2(f.dx), r2(f.dy), f.fl ? 1 : 0]; }), fl: S.flow.map(function (f) { return [f.x, f.y, r2(f.t)]; }), lw: S.lw, ch: S.cherry ? [S.cherry.x, S.cherry.y, r2(S.cherry.t)] : 0 };
   if (S.boss) { var b = S.boss; m.bs = [b.cx, b.cy, b.dir, r2(b.p), b.mov ? 1 : 0, b.hp, r2(b.stun), r2(b.hurt), r2(b.dead)]; }
@@ -1201,13 +1202,15 @@ function apply(S, m) {
   m.p.forEach(function (a, i) { var p = S.pls[i]; p.cx = a[0]; p.cy = a[1]; p.dir = a[2]; p.face = a[3]; p.p = a[4]; p.mov = !!a[5]; p.dig = !!a[6]; p.inv = a[7]; p.dead = a[8]; p.fz = a[9]; p.fireT = a[10]; p.shield = a[11]; p.pts = a[12]; p.got = a[13]; p.back = !!a[14]; });
   S.en = m.e.map(function (a) { return { id: a[0], cx: a[1], cy: a[2], dir: a[3], p: a[4], type: a[5], born: a[6], ph: a[7], mov: !!a[8] }; });
   S.bags = m.b.map(function (a) { return { id: a[0], x: a[1], y: a[2], fy: a[3], st: a[4], ox: a[5], oy: a[6], ice: a[7] }; }); S.gold = m.gd.map(function (a) { return { x: a[0], y: a[1], t: a[2] }; }); S.shots = m.s.map(function (a) { return { x: a[0], y: a[1], d: a[2] }; }); S.frost = m.f.map(function (a) { return { x: a[0], y: a[1], dx: a[2], dy: a[3], fl: a[4], t: 1 }; }); S.flow = m.fl.map(function (a) { return { x: a[0], y: a[1], t: a[2] }; }); S.lw = m.lw || {}; S.cherry = m.ch ? { x: m.ch[0], y: m.ch[1], t: m.ch[2] } : null;
+  m.p.forEach(function (a, i) { S.pls[i].push = a[15] && S.bags.filter(function (b) { return b.id === a[15]; })[0] || null; });
   if (m.bs && S.boss) { var b = S.boss, a = m.bs; b.cx = a[0]; b.cy = a[1]; b.dir = a[2]; b.p = a[3]; b.mov = !!a[4]; b.hp = a[5]; b.stun = a[6]; b.hurt = a[7]; b.dead = a[8]; }
   if (m.map) { for (var i = 0; i < N; i++) { var c = +m.map[i]; S.dug[i] = c & 1; S.er[i] = c >> 1 & 1; S.ed[i] = c >> 2 & 1; S.it[i] = +m.it[i]; } S.ver++; }
   m.ev.forEach(function (e) { S.ev.push({ k: e[0], x: e[1], y: e[2], v: e[3], p: e[4] }); });
 }
 function glide(S, dt) { // between two updates everything keeps moving the way it was going
-  S.t += dt; S.pls.forEach(function (p) { if (p.dead) { p.dead += dt; return; } if (p.fz > 0) { p.fz -= dt; return; } if (p.inv > 0) p.inv -= dt; if (p.fireT > 0) p.fireT = Math.max(.01, p.fireT - dt); if (p.mov) p.p = p.back ? Math.max(0, p.p - 3 * dt) : Math.min(1, p.p + (p.dig ? 2.95 : 3.7) * dt); });
-  S.en.forEach(function (e) { if (e.born > 0) e.born -= dt; else if (e.mov) e.p = Math.min(1, e.p + (e.type === 2 ? 1.25 : S.L.sp) * (S.bonus > 0 ? .62 : 1) * dt); });
+  S.t += dt; S.pls.forEach(function (p) { if (p.dead) { p.dead += dt; return; } if (p.fz > 0) { p.fz -= dt; return; } if (p.inv > 0) p.inv -= dt; if (p.fireT > 0) p.fireT = Math.max(.01, p.fireT - dt); if (p.mov) p.p = p.back ? Math.max(0, p.p - 3 * dt) : p.p + (p.push ? 2.4 : p.dig ? 2.95 : 3.7) * dt; on(p, true); });
+  S.en.forEach(function (e) { if (e.born > 0) e.born -= dt; else if (e.mov) { e.p += (e.type === 2 ? 1.25 : S.L.sp) * (S.bonus > 0 ? .62 : 1) * dt; on(e, e.type > 0); } });
+  function on(e, digs) { if (e.p < 1) return; var x = e.cx + DX[e.dir], y = e.cy + DY[e.dir], c = (y + DY[e.dir]) * W + x + DX[e.dir]; if (inb(x + DX[e.dir], y + DY[e.dir]) && (digs ? e.type === 2 || S.it[c] < ROCK : isOpen(S, x, y, e.dir))) { e.cx = x; e.cy = y; e.p -= 1; } else e.p = 1; }
   S.bags.forEach(function (b) { if (b.st === 2) b.fy += 8 * dt; }); S.shots.forEach(function (s) { s.x += DX[s.d] * 10 * dt; s.y += DY[s.d] * 10 * dt; }); S.frost.forEach(function (f) { f.x += f.dx * 3.4 * dt; f.y += f.dy * 3.4 * dt; }); S.flow.forEach(function (f) { f.t += dt; });
   if (S.boss) { var b = S.boss; if (b.dead) b.dead += dt; else if (b.stun > 0) b.stun -= dt; else if (b.mov) b.p = Math.min(1, b.p + 1.9 * dt); if (b.hurt > 0) b.hurt -= dt; }
 }
@@ -1236,7 +1239,64 @@ function bot(S, skill) {
   c = goal; var dir = -1; while (c !== src) { dir = P[c]; c = c - DX[dir] - DY[dir] * W; } p.want = dir;
 }
 
-root.DGE = { W: W, H: H, DX: DX, DY: DY, DT: DT, GEM: GEM, ROCK: ROCK, TNT: TNT, RELIC: RELIC, LEVELS: LEVELS, create: create, genFloor: genFloor, genDuel: genDuel, snap: snap, apply: apply, glide: glide, as: as, LAVA: LAVA, step: step, fire: fire, pos: pos, isOpen: isOpen, bagAt: bagAt, bot: bot, turn: function (S, d) { S.pl.want = d; }, stop: function (S) { S.pl.want = -1; } };
+root.DGE = { W: W, H: H, DX: DX, DY: DY, DT: DT, GEM: GEM, ROCK: ROCK, TNT: TNT, RELIC: RELIC, LEVELS: LEVELS, create: create, genFloor: genFloor, genDuel: genDuel, snap: snap, apply: apply, glide: glide, stepMe: stepPlayer, as: as, LAVA: LAVA, step: step, fire: fire, pos: pos, isOpen: isOpen, bagAt: bagAt, bot: bot, turn: function (S, d) { S.pl.want = d; }, stop: function (S) { S.pl.want = -1; } };
+})(typeof window !== 'undefined' ? window : global);
+/* What the phone that joined does with the host's updates.
+   World: played back slightly late from a small buffer, so uneven arrival is not seen.
+   Own machine: moved at once on this phone, then corrected from the host's answer (replay of the last moments). */
+(function (root) {
+'use strict';
+var E = root.DGE, DT = E.DT, N = E.W * E.H;
+function maps() { return { dug: new Uint8Array(N), er: new Uint8Array(N), ed: new Uint8Array(N), it: new Uint8Array(N) }; }
+function read(B, m) { for (var i = 0; i < N; i++) { var c = +m.map[i]; B.dug[i] = c & 1; B.er[i] = c >> 1 & 1; B.ed[i] = c >> 2 & 1; B.it[i] = +m.it[i]; } }
+function copy(A, B) { A.dug.set(B.dug); A.er.set(B.er); A.ed.set(B.ed); A.it.set(B.it); }
+function guest(S, Sh) { // S is drawn, Sh is a private copy where our own machine runs ahead
+  var me = S.me, q = [], last = null, lat = [], D = .06, offH = 0, off = null, log = [{ at: -1e9, n: 0, d: -1 }], n = 0, ackd = 0, acc = 0, rt = null, Bd = maps(), Bl = maps(), played = {}, seen = 1e12, P = {}; copy(Bd, S); copy(Bl, S);
+  function wantAt(t) { for (var i = log.length - 1; i > 0; i--) if (log[i].at <= t) return log[i].d; return log[0].d; }
+  function stepMe(t) {
+    var p = Sh.pl; if (p.dead) return; Sh.t += DT; if (p.fireT > 0) p.fireT = Math.max(.01, p.fireT - DT); if (p.chainT > 0) p.chainT -= DT; Sh.ev.length = 0; E.stepMe(Sh);
+    Sh.ev.forEach(function (e) { if (e.k !== 'gem') return; var k = e.y * E.W + e.x; if (played[k]) return; played[k] = t; S.ev.push({ k: 'gem', x: e.x, y: e.y, v: e.v, p: me }); });
+  }
+  P.input = function (d, now) { if (log[log.length - 1].d === d) return n; n = Math.max(n + 1, Math.floor(Date.now() % 1e10)); log.push({ at: now, n: n, d: d }); if (log.length > 40) log.shift(); return n; };
+  P.last = function () { return log[log.length - 1]; };
+  P.recv = function (m, now) {
+    if (last && m.t < last.t) return; var w = now - m.t;
+    if (lat.length && w - lat[lat.length - 1] > .7 || now - seen > 1.2) { lat = []; off = null; q = []; rt = null; } seen = now; // the host stood still for a while: its clock is behind ours now
+    lat.push(w); if (lat.length > 45) lat.shift();
+    var s = lat.slice().sort(function (a, b) { return a - b; }), g = Math.max(.05, Math.min(.24, s[Math.floor(s.length * .9)] - s[0] + .03)); offH = s[0]; D += (g - D) * (g > D ? .3 : .03);
+    var was = last && last.p[me][8], d = m.p[me][8]; last = m; q.push(m); if (d && !was) P.input(-1, now);
+    // our own machine: the host's truth, then the moments it has not seen yet
+    var o = E.pos(Sh.pl); if (m.map) read(Bl, m); copy(Sh, Bl); E.apply(Sh, Object.assign({}, m, { map: 0, ev: [] })); var p = Sh.pl; p.ex = p.ey = 0;
+    if (m.a && m.a[0] && m.a[0] !== ackd) for (var i = 0; i < log.length; i++) if (log[i].n === m.a[0]) { ackd = m.a[0]; var z = log[i].at - m.a[1]; off = off === null || Math.abs(z - off) > .4 ? z : off + (z - off) * .35; }
+    var k = off === null ? 0 : Math.max(0, Math.min(26, Math.round((now - m.t - off) / DT))); P.ahead = k * DT; for (i = 0; i < k; i++) { var t = now - (k - i) * DT; p.want = wantAt(t); stepMe(t); } p.want = P.last().d; acc = 0;
+    var r = E.pos(p), x = o[0] - r[0], y = o[1] - r[1]; if (!p.dead && !was && Math.hypot(x, y) < 1.8) { p.ex = x; p.ey = y; } P.err = Math.hypot(x, y);
+    if (rt === null) { rt = m.t; q = []; take(m, 0); }
+  };
+  function take(m, extra) {
+    var ps = S.pls.map(E.pos), es = {}, bq = S.boss && E.pos(S.boss); S.en.forEach(function (e) { es[e.id] = E.pos(e); });
+    if (m.map) read(Bd, m);
+    E.apply(S, Object.assign({}, m, { map: 0, ev: m.ev.filter(function (e) { if (e[0] !== 'gem' || e[4] !== me) return true; var k = Math.round(e[2]) * E.W + Math.round(e[1]); if (played[k]) return false; played[k] = 1; return true; }) }));
+    E.glide(S, extra);
+    function soft(e, o) { e.ex = e.ey = 0; if (!o) return; var r = E.pos(e), x = o[0] - r[0], y = o[1] - r[1]; if (Math.hypot(x, y) < 1.6) { e.ex = x; e.ey = y; } }
+    S.en.forEach(function (e) { soft(e, es[e.id]); }); if (S.boss) soft(S.boss, bq); S.pls.forEach(function (p, i) { if (i !== me) { if (p.dead) p.ex = p.ey = 0; else soft(p, ps[i]); } });
+  }
+  function fade(e, f) { if (e.ex || e.ey) { e.ex *= f; e.ey *= f; if (Math.abs(e.ex) + Math.abs(e.ey) < .004) e.ex = e.ey = 0; } }
+  P.frame = function (now, dt) {
+    if (rt === null) return;
+    var goal = now - offH - D, a = rt; rt += dt; if (Math.abs(goal - rt) > .6) rt = Math.max(a, goal); else rt = Math.max(a, rt + (goal - rt) * Math.min(1, dt * 3)); if (rt > last.t + .7) rt = Math.max(a, last.t + .7);
+    if (rt > a) E.glide(S, rt - a); while (q.length && q[0].t <= rt) { var m = q.shift(); take(m, rt - m.t); }
+    var f = Math.exp(-dt * 11); S.en.forEach(function (e) { fade(e, f); }); if (S.boss) fade(S.boss, f); S.pls.forEach(function (p, i) { if (i !== me) fade(p, f); });
+    // own machine runs with the finger, not with the network (stops guessing after half a second of silence)
+    if (now - offH - last.t < .5 + D && !S.over) { acc += dt; while (acc >= DT) { acc -= DT; Sh.pl.want = P.last().d; stepMe(now); } } fade(Sh.pl, f);
+    var p = S.pls[me], h = Sh.pl; ['cx', 'cy', 'dir', 'face', 'p', 'mov', 'dig', 'back', 'dead', 'inv', 'fz', 'fireT', 'shield', 'ex', 'ey', 'want'].forEach(function (k) { p[k] = h[k]; });
+    if (h.dead) h.dead += dt;
+    if (h.push) S.bags.forEach(function (b) { if (b.id === h.push.id) { b.x = h.push.x; b.ox = h.push.ox; b.hold2 = 0; } });
+    var ch = false; for (var i = 0; i < N; i++) { var dg = Bd.dug[i] | Sh.dug[i], er = Bd.er[i] | Sh.er[i], ed = Bd.ed[i] | Sh.ed[i], it = Sh.it[i] ? Bd.it[i] : 0; if (dg !== S.dug[i] || er !== S.er[i] || ed !== S.ed[i] || it !== S.it[i]) { ch = true; S.dug[i] = dg; S.er[i] = er; S.ed[i] = ed; S.it[i] = it; } } if (ch) S.ver++;
+    P.delay = D;
+  };
+  return P;
+}
+root.DGP = { guest: guest };
 })(typeof window !== 'undefined' ? window : global);
 </script>
 <script>/* DigNest renderer — modern (lit, layered) and retro (pixel) styles over the same engine state */
@@ -3570,7 +3630,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
 <script>/* DigNest app shell (AppNest standard shell) */
 (function () {
 'use strict';
-var APP_VERSION = '0.5.2', E = window.DGE, R = window.DGR, KEY = 'dig_data';
+var APP_VERSION = '0.5.3', E = window.DGE, R = window.DGR, KEY = 'dig_data';
 var $ = function (id) { return document.getElementById(id); };
 
 /* ───── storage shim ───── */
@@ -3877,7 +3937,7 @@ var G = (function () {
     run2 = rn || null; net = nt || null; D.stats.games++; var sd = (Math.random() * 1e9) | 0;
     if (net) {
       var bs = net.mode === 'co' && net.d % 5 === 0 ? [9, 18, 27][(net.d / 5 - 1) % 3] : 0, L = net.mode === 'duel' ? E.genDuel(net.seed) : bs ? null : E.genFloor(net.d, net.seed); n = 0;
-      S = E.create(bs || 1, sd, { L: L, tone: bs || ((L.w || 1) - 1) * 9 + 1 + net.seed % 8, mode: net.mode, me: net.role === 'guest' ? 1 : 0, ups: net.ups, diff: net.diff, lives: net.lives, tmax: 120 }); S.score = net.score || 0;
+      var mk = function () { return E.create(bs || 1, sd, { L: L, tone: bs || ((L.w || 1) - 1) * 9 + 1 + net.seed % 8, mode: net.mode, me: net.role === 'guest' ? 1 : 0, ups: net.ups, diff: net.diff, lives: net.lives, tmax: 120 }); }; S = mk(); S.score = net.score || 0; net.play = net.role === 'guest' ? DGP.guest(S, mk()) : null; net.inN = 0; net.inT = 0; net.f = 0; net.inS = 0;
       net.wait = net.resume ? 0 : 3.2; net.send = 0; net.ver = -1; net.buf = []; net.seen = performance.now(); net.done = false;
     } else if (run2) { var fl = E.genFloor(run2.d, run2.seed), wd = (fl.w - 1) * 9; n = 0; S = E.create(1, sd, { L: fl, tone: wd + 1 + (run2.d * 5 + run2.seed) % 8, up: run2.daily ? {} : D.up, diff: run2.diff }); if (run2.lives) S.lives = run2.lives; S.score = run2.score; }
     else { n = lv; D.last = lv; S = E.create(lv, sd, { up: D.up, diff: D.set.diff }); }
@@ -3937,16 +3997,17 @@ var G = (function () {
     var now = performance.now(), ok = Net.status === 'open';
     if (net.wait > 0) { var c0 = Math.ceil(net.wait - .2); net.wait -= dt; var c1 = Math.ceil(net.wait - .2), cn = $('count'); if (c1 !== c0 || !cn.textContent && !net.shown) { net.shown = 1; cn.textContent = c1 > 0 ? c1 : T('go'); cn.className = 'count'; void cn.offsetWidth; cn.className = 'count on'; buzz(c1 > 0 ? 440 : 880, .14, .1); } if (net.wait <= 0) { setTimeout(function () { cn.textContent = ''; }, 500); net.seen = now; } hudNet(); return; }
     if (net.role === 'host') {
-      if (ok && !net.done) { acc += dt; while (acc >= E.DT && !S.over) { acc -= E.DT; E.step(S); } net.buf = net.buf.concat(S.ev); net.send -= dt; if (net.send <= 0 || S.over) { net.send = Net.link && Net.link.relayed ? .07 : .05; var full = net.ver !== S.ver || Net.link && Net.link.relayed && now - (net.fullT || 0) > 1000, vv = S.ver; if (full) net.fullT = now; if (Net.fast({ k: 'snap', m: E.snap(S, full, net.buf) })) { net.ver = vv; net.buf = []; } } }
-    } else if (now - net.seen < 1500) E.glide(S, dt);
+      S.pls[1].lag = !!(Net.link && Net.link.relayed); if (ok && !net.done) { acc += dt; while (acc >= E.DT && !S.over) { acc -= E.DT; E.step(S); } net.buf = net.buf.concat(S.ev); net.send -= dt; if (net.send <= 0 || S.over) { net.send = Net.link && Net.link.relayed ? .07 : .05; var full = net.ver !== S.ver || Net.link && Net.link.relayed && now - (net.fullT || 0) > 1000, vv = S.ver; if (full) net.fullT = now; if (Net.fast({ k: 'snap', m: Object.assign(E.snap(S, full, net.buf), { a: [net.inN, net.inT] }) })) { net.ver = vv; net.buf = []; } } }
+    } else { net.play.frame(now / 1000, dt); net.inS -= dt; if (net.inS <= 0 && !net.done) say(); } // repeated, so a lost one does no harm
     $('netWait').style.display = !ok || net.role === 'guest' && now - net.seen > 2500 && !net.done ? 'grid' : 'none';
     events(); fireUi(); var s0 = Math.ceil(S.tmax - S.t); if (s0 !== sec) { sec = s0; hudNet(); if (S.mode === 'duel' && s0 <= 5 && s0 > 0) buzz(880, .07, .08); }
     if (S.over && net.role === 'host' && !net.done) { net.done = true; setTimeout(hostEnd, 900); }
   }
+  function say() { var l = net.play.last(); net.inS = .2; Net.fast({ k: 'in', d: l.d, n: l.n, f: net.f }); }
   function onNet(m) { // everything the other phone sends during a match
     if (!net || !S) return;
-    if (net.role === 'host') { if (m.k === 'in') E.as(S, 1, function () { E.turn(S, m.d & 3); }); else if (m.k === 'stop') E.as(S, 1, function () { E.stop(S); }); else if (m.k === 'fire') E.as(S, 1, function () { if (!(net.wait > 0)) E.fire(S); }); }
-    else if (m.k === 'snap') { net.seen = performance.now(); if (net.wait > 0) { net.wait = 0; $('count').textContent = ''; } E.apply(S, m.m); }
+    if (net.role === 'host') { if (m.k === 'in') E.as(S, 1, function () { if (m.n > net.inN) { net.inN = m.n; net.inT = Math.round(S.t * 1000) / 1000; if (m.d < 0) E.stop(S); else E.turn(S, m.d & 3); } if (m.f > net.f) { net.f = m.f; if (!(net.wait > 0)) E.fire(S); } }); else if (m.k === 'stop') E.as(S, 1, function () { E.stop(S); }); else if (m.k === 'fire') E.as(S, 1, function () { if (!(net.wait > 0)) E.fire(S); }); }
+    else if (m.k === 'snap') { net.seen = performance.now(); if (net.wait > 0) { net.wait = 0; $('count').textContent = ''; } net.play.recv(m.m, performance.now() / 1000); }
   }
   function hostEnd() {
     if (!net || net.role !== 'host') return; var r = { k: 'end', over: S.over, score: S.score, lives: S.lives, d: net.d, round: net.round, pts: [S.pls[0].pts, S.pls[1].pts], got: [S.pls[0].got, S.pls[1].got], wins: net.wins.slice() };
@@ -4010,9 +4071,9 @@ var G = (function () {
     q('#pSt').onclick = function () { setStyle(); this.textContent = '🕹️ ' + T('s_style') + ': ' + T('style_' + D.set.style); R.draw($('cv'), V, S, D.set.style, performance.now() / 1000, 0); };
     q('#pMu').onclick = function () { D.set.music = !D.set.music; save(); if (D.set.music) music.resume(); else music.stop(); this.textContent = (D.set.music ? '🎵' : '🔇') + ' ' + T('s_music'); };
   }
-  function turn(d) { if (!S || !run || S.over) return; if (net && net.role === 'guest') { S.pl.want = d; Net.fast({ k: 'in', d: d }); return; } if (!moved) { moved = true; $('hint').style.display = 'none'; } E.turn(S, d); }
-  function halt1() { if (!S || !run) return; E.stop(S); if (net && net.role === 'guest') Net.fast({ k: 'stop' }); }
-  function shoot() { if (!S || !run || S.over || net && net.wait > 0) return; if (net && net.role === 'guest') { if (!S.fireT) Net.fast({ k: 'fire' }); return; } if (!moved) { moved = true; $('hint').style.display = 'none'; } E.fire(S); }
+  function turn(d) { if (!S || !run || S.over) return; if (net && net.role === 'guest') { if (net.play.last().d !== d) { net.play.input(d, performance.now() / 1000); say(); } return; } if (!moved) { moved = true; $('hint').style.display = 'none'; } E.turn(S, d); }
+  function halt1() { if (!S || !run) return; if (net && net.role === 'guest') { if (net.play.last().d !== -1) { net.play.input(-1, performance.now() / 1000); say(); } return; } E.stop(S); }
+  function shoot() { if (!S || !run || S.over || net && net.wait > 0) return; if (net && net.role === 'guest') { if (!S.fireT) { net.f = Math.max(net.f + 1, Date.now() % 1e9); say(); } return; } if (!moved) { moved = true; $('hint').style.display = 'none'; } E.fire(S); }
   function setup() {
     var st = $('stage'), pid = null, sx, sy, t0, sw;
     st.addEventListener('pointerdown', function (e) { if (pid !== null || e.target.closest('button')) return; pid = e.pointerId; sx = e.clientX; sy = e.clientY; t0 = Date.now(); sw = false; try { st.setPointerCapture(pid); } catch (x) {} });

@@ -281,6 +281,7 @@ body.retro .jb{border-color:#5555ff}body.retro .jk{background:#ffff55;box-shadow
 .hl{gap:4px}
 @media (max-height:480px){.logo{padding-top:0}.logo p{display:none}.menu{gap:6px}.mb{padding:7px 14px}}
 .shaft.w3{margin-top:26px}.shaft.w3 h3{color:#ff9a4a}.shaft.w3::before{background:repeating-linear-gradient(180deg,#ff8a3c 0 8px,#3a0f0a 8px 22px)}.shaft.w3 .lv::before{background:#ff8a3c}.shaft.w3 .lv{background:linear-gradient(100deg,#35140f,#1d0b0a);border-color:#7a2f1c;color:#fff3ea}.shaft.w3 .lv small{color:#d9a48f}.shaft.w3 .lv.cur{border-color:#ff9a4a;box-shadow:0 0 18px rgba(255,130,50,.45)}
+.lb{display:flex;gap:6px;align-items:center;font-size:15px;line-height:1}
 </style>
 </head>
 <body>
@@ -408,7 +409,10 @@ function inb(x, y) { return x >= 0 && y >= 0 && x < W && y < H; }
 
 function create(n, seed, opt) {
   opt = opt || {}; var L = opt.L || LEVELS[n - 1];
-  var S = { W: W, H: H, n: opt.tone || n, L: L, seed: seed || 1, t: 0, dug: new Uint8Array(N), er: new Uint8Array(N), ed: new Uint8Array(N), it: new Uint8Array(N), bags: [], gold: [], en: [], shots: [], gates: [], gems: 0, gems0: 0, killed: 0, spawned: 0, spT: 1.2, world: L.w || 1, up: opt.up || {}, frost: [], flow: [], lw: {}, frT: 5, lives: (opt.lives || 3) + ((opt.up || {}).life || 0), shield: (opt.up || {}).shield ? 1 : 0, deaths: 0, score: 0, relic: false, cherry: null, cherryDone: 0, bonus: 0, eat: 0, fireT: 0, fireMax: 5.5 * (1 - .14 * ((opt.up || {}).fire || 0)), chain: 0, chainT: 0, over: 0, ev: [], ver: 1, booms: [], boss: null, id: 1, bagT: 8, stopT: 0 };
+  var df = opt.diff || 0; if (df) { // 1 hard, 2 legend
+    var B = L; L = Object.assign({}, B, { n: B.n + (B.boss ? df - 1 : df), tot: B.boss ? B.tot : Math.round(B.tot * (1 + .25 * df)), sp: Math.min(3.35, B.sp * (1 + .09 * df)), iq: Math.min(.95, B.iq + .1 * df), morph: B.morph * (1 - .2 * df), every: B.every * (1 - .17 * df), hp: B.hp ? B.hp + 2 * df : 0 });
+  }
+  var S = { diff: df, W: W, H: H, n: opt.tone || n, L: L, seed: seed || 1, t: 0, dug: new Uint8Array(N), er: new Uint8Array(N), ed: new Uint8Array(N), it: new Uint8Array(N), bags: [], gold: [], en: [], shots: [], gates: [], gems: 0, gems0: 0, killed: 0, spawned: 0, spT: 1.2, world: L.w || 1, up: opt.up || {}, frost: [], flow: [], lw: {}, frT: 5, lives: (opt.lives || 3) + ((opt.up || {}).life || 0), shield: (opt.up || {}).shield ? 1 : 0, deaths: 0, score: 0, relic: false, cherry: null, cherryDone: 0, bonus: 0, eat: 0, fireT: 0, fireMax: 5.5 * (1 - .14 * ((opt.up || {}).fire || 0)), chain: 0, chainT: 0, over: 0, ev: [], ver: 1, booms: [], boss: null, id: 1, bagT: 8, stopT: 0 };
   for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
     var c = y * W + x, k = L.map[y][x];
     if (k === 'o' || k === 'P' || k === 'E' || k === 'I') S.dug[c] = 1;
@@ -584,7 +588,7 @@ function stepBoss(S) {
     if (best < 0) return; b.dir = best; b.mov = true; b.p = 0; if (best & 1) b.face = best;
     var bg = bagAt(S, b.cx + DX[best], b.cy + DY[best]); if (bg && bg.st !== 2) breakBag(S, bg);
   }
-  var rage = 1 - b.hp / b.max, was = b.p; b.p += (1.75 + rage * .95) * (L.boss === 3 ? .88 : 1) * (S.bonus > 0 ? .6 : 1) * DT;
+  var rage = 1 - b.hp / b.max, was = b.p; b.p += (1.75 + .1 * S.diff + rage * .95) * (L.boss === 3 ? .88 : 1) * (S.bonus > 0 ? .6 : 1) * DT;
   if (was < .5 && b.p >= .5) { var tx = b.cx + DX[b.dir], ty = b.cy + DY[b.dir], tc = ty * W + tx; if (S.it[tc] === TNT) boom(S, tx, ty); S.dug[tc] = 1; open(S, b.cx, b.cy, b.dir); S.ver++; }
   if (b.p >= 1) { b.cx += DX[b.dir]; b.cy += DY[b.dir]; b.p = 0; b.mov = false; }
 }
@@ -741,7 +745,7 @@ var TONES = [ // top, mid, deep, rim, cave
   ['#8a3a22', '#5e2318', '#2f100e', '#ff9a4a', '#2c1210'], ['#7d3426', '#541f1a', '#2a0e0f', '#ff8a3c', '#2a1011'], ['#92421f', '#642a15', '#33130b', '#ffac55', '#2e150d'], ['#6f3a34', '#4a2422', '#251111', '#ff8a55', '#241010'], ['#85301c', '#591b13', '#2b0b0a', '#ff7a35', '#2b0e0c'], ['#4a2a3a', '#331b2a', '#1a0d17', '#d9708a', '#160a12'], ['#8c3f2a', '#5f271c', '#301110', '#ffa05a', '#2d1311'], ['#76281c', '#4e1713', '#26090a', '#ff6a30', '#260c0b'], ['#66201c', '#431212', '#200708', '#ff5a2c', '#1f0909']
 ];
 /* painted-art hook + world 2 drawings (included inside render.js) */
-var ART_FILES = ["bag", "boss1-attack", "boss1-idle", "boss1-stun", "boss2-attack", "boss2-idle", "boss2-stun", "cherry", "chest", "crawler-1", "crawler-2", "digger-black-1", "digger-black-2", "digger-blue-1", "digger-blue-2", "digger-gold-1", "digger-gold-2", "digger-green-1", "digger-green-2", "digger-purple-1", "digger-purple-2", "digger-red-1", "digger-red-2", "gem-1", "gem-2", "gem-3", "ghost-1", "ghost-2", "gold", "ice", "redmon-1", "redmon-2", "relic-01", "relic-02", "relic-03", "relic-04", "relic-05", "relic-06", "relic-07", "relic-08", "relic-09", "relic-10", "relic-11", "relic-12", "relic-13", "relic-14", "relic-15", "relic-16", "relic-17", "relic-18", "rock", "scared-1", "scared-2", "tnt", "world1-cave", "world1-earth", "world1-sky", "world2-cave", "world2-earth", "world2-sky"], PIC = {}, picVer = 0; // <name>.webp in src/art replaces the code drawing of the same name
+var ART_FILES = ["bag", "boss1-attack", "boss1-idle", "boss1-stun", "boss2-attack", "boss2-idle", "boss2-stun", "boss3-attack", "boss3-idle", "boss3-stun", "cherry", "chest", "crawler-1", "crawler-2", "digger-black-1", "digger-black-2", "digger-blue-1", "digger-blue-2", "digger-gold-1", "digger-gold-2", "digger-green-1", "digger-green-2", "digger-purple-1", "digger-purple-2", "digger-red-1", "digger-red-2", "gem-1", "gem-2", "gem-3", "ghost-1", "ghost-2", "gold", "ice", "imp-1", "imp-2", "lava", "redmon-1", "redmon-2", "relic-01", "relic-02", "relic-03", "relic-04", "relic-05", "relic-06", "relic-07", "relic-08", "relic-09", "relic-10", "relic-11", "relic-12", "relic-13", "relic-14", "relic-15", "relic-16", "relic-17", "relic-18", "relic-19", "relic-20", "relic-21", "relic-22", "relic-23", "relic-24", "relic-25", "relic-26", "relic-27", "rock", "scared-1", "scared-2", "tnt", "world1-cave", "world1-earth", "world1-sky", "world2-cave", "world2-earth", "world2-sky", "world3-cave", "world3-earth", "world3-sky"], PIC = {}, picVer = 0; // <name>.webp in src/art replaces the code drawing of the same name
 ART_FILES.forEach(function (n) { var im = new Image(); im.onload = function () { PIC[n] = im; picVer++; }; im.src = 'art/' + n + '.webp'; });
 function pic(x, n, z) { var im = PIC[n]; if (!im) return false; var k = z / Math.max(im.width, im.height); x.drawImage(im, -im.width * k / 2, -im.height * k / 2, im.width * k, im.height * k); return true; }
 function tile(g, n, z, x, y, w, h) { var im = PIC[n]; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); for (var Y = y; Y < y + h; Y += z) for (var X = x; X < x + w; X += z) g.drawImage(im, X, Y, z + 1, z + 1); g.restore(); }
@@ -1366,6 +1370,14 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "r13": "הר הגעש: חפירה ישר מתחת לכיס לבה משחררת אותו אחרי שנייה. הלבה נשפכת למטה, מתפשטת במנהרה ונעלמת אחרי כמה שניות.",
   "r14": "שדוני אש לא נפגעים מכדור האש ומהלבה. רק שק, פיצוץ או דובדבן יעצרו אותם.",
   "r15": "במכרה האינסופי כל קומה נוצרת מחדש וקשה יותר. הניקוד והחיים ממשיכים איתך, וכל שלוש קומות מקבלים חיים.",
+  "s_diff": "רמת קושי",
+  "diff0": "רגיל",
+  "diff1": "קשה",
+  "diff2": "אגדי",
+  "diff0_d": "הרמה המקורית של המשחק.",
+  "diff1_d": "יותר מפלצות, מהירות וחכמות יותר, ובוסים חזקים יותר. פי 1.5 מטבעות.",
+  "diff2_d": "למי שסיים הכול. המפלצות כמעט לא טועות. פי 2 מטבעות.",
+  "r16": "בהגדרות אפשר לבחור רמת קושי: רגיל, קשה או אגדי. ככל שקשה יותר, מרוויחים יותר מטבעות.",
   "fire": "ירי",
   "share_text": "{name} מזמין אותך לחפור ב-DigNest:",
   "share_anon": "בוא לחפור איתי ב-DigNest:",
@@ -1620,6 +1632,14 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "r13": "Volcano: digging right under a lava pocket releases it after a second. Lava pours down, spreads along the tunnel and cools in a few seconds.",
   "r14": "Fire imps ignore your fireball and lava. Only a bag, a blast or the cherry stops them.",
   "r15": "In the endless mine every floor is newly made and harder. Score and lives carry over, and every third floor gives a life.",
+  "s_diff": "Difficulty",
+  "diff0": "Normal",
+  "diff1": "Hard",
+  "diff2": "Legend",
+  "diff0_d": "The original difficulty.",
+  "diff1_d": "More monsters, faster and smarter, and tougher bosses. 1.5× coins.",
+  "diff2_d": "For those who finished everything. Monsters hardly ever slip up. 2× coins.",
+  "r16": "Choose a difficulty in Settings: Normal, Hard or Legend. Harder levels pay more coins.",
   "fire": "Fire",
   "share_text": "{name} invites you to dig in DigNest:",
   "share_anon": "Come dig with me in DigNest:",
@@ -1874,6 +1894,14 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "r13": "Вулкан: подкопай лаву — через секунду она прольётся вниз, растечётся по туннелю и остынет.",
   "r14": "Огненным бесам не страшны огонь и лава. Только мешок, взрыв или вишня.",
   "r15": "В бесконечной шахте каждый этаж новый и сложнее. Очки и жизни сохраняются, каждый третий этаж даёт жизнь.",
+  "s_diff": "Сложность",
+  "diff0": "Обычная",
+  "diff1": "Сложная",
+  "diff2": "Легенда",
+  "diff0_d": "Исходная сложность.",
+  "diff1_d": "Больше монстров, они быстрее и умнее, боссы сильнее. Монеты ×1,5.",
+  "diff2_d": "Для тех, кто прошёл всё. Монстры почти не ошибаются. Монеты ×2.",
+  "r16": "Сложность выбирается в настройках: обычная, сложная или легенда. Чем сложнее, тем больше монет.",
   "fire": "Огонь",
   "share_text": "{name} зовёт тебя копать в DigNest:",
   "share_anon": "Копай со мной в DigNest:",
@@ -2128,6 +2156,14 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "r13": "Volcán: excavar justo bajo una bolsa de lava la libera en un segundo. Cae, se extiende por el túnel y se enfría.",
   "r14": "Los diablillos resisten tu fuego y la lava. Solo un saco, una explosión o la cereza los detiene.",
   "r15": "En la mina infinita cada piso es nuevo y más difícil. Puntos y vidas se conservan, y cada tres pisos ganas una vida.",
+  "s_diff": "Dificultad",
+  "diff0": "Normal",
+  "diff1": "Difícil",
+  "diff2": "Leyenda",
+  "diff0_d": "La dificultad original.",
+  "diff1_d": "Más monstruos, más rápidos y listos, y jefes más duros. Monedas ×1,5.",
+  "diff2_d": "Para quien ya lo terminó todo. Los monstruos casi no fallan. Monedas ×2.",
+  "r16": "Elige la dificultad en Ajustes: Normal, Difícil o Leyenda. Cuanto más difícil, más monedas.",
   "fire": "Fuego",
   "share_text": "{name} te invita a excavar en DigNest:",
   "share_anon": "Ven a excavar conmigo en DigNest:",
@@ -2382,6 +2418,14 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "r13": "البركان: الحفر تحت جيب الحمم يحرره بعد ثانية. تنسكب للأسفل وتنتشر في النفق ثم تبرد.",
   "r14": "عفاريت النار لا تتأثر بكرتك ولا بالحمم. فقط الكيس أو الانفجار أو الكرزة توقفها.",
   "r15": "في المنجم اللانهائي كل طابق جديد وأصعب. النقاط والأرواح تنتقل معك، وكل ثلاثة طوابق تمنحك روحًا.",
+  "s_diff": "مستوى الصعوبة",
+  "diff0": "عادي",
+  "diff1": "صعب",
+  "diff2": "أسطوري",
+  "diff0_d": "المستوى الأصلي للعبة.",
+  "diff1_d": "وحوش أكثر وأسرع وأذكى، وزعماء أقوى. عملات ×1.5.",
+  "diff2_d": "لمن أنهى كل شيء. الوحوش نادرًا ما تخطئ. عملات ×2.",
+  "r16": "اختر مستوى الصعوبة من الإعدادات: عادي أو صعب أو أسطوري. كلما زادت الصعوبة زادت العملات.",
   "fire": "إطلاق",
   "share_text": "{name} يدعوك للحفر في DigNest:",
   "share_anon": "تعال احفر معي في DigNest:",
@@ -2392,7 +2436,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
 <script>/* DigNest app shell (AppNest standard shell) */
 (function () {
 'use strict';
-var APP_VERSION = '0.3.0', E = window.DGE, R = window.DGR, KEY = 'dig_data';
+var APP_VERSION = '0.4.0', E = window.DGE, R = window.DGR, KEY = 'dig_data';
 var $ = function (id) { return document.getElementById(id); };
 
 /* ───── storage shim ───── */
@@ -2403,7 +2447,7 @@ var store = {
   del: function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; }
 };
 function defData() {
-  return { v: 1, stars: {}, best: {}, relics: {}, last: 1, tut: false, up: {}, skins: { gold: 1 }, skin: 'gold', deep: 0, deepScore: 0, stats: { games: 0, kills: 0, gems: 0 }, set: { lang: 'he', theme: 'gold', style: 'modern', sound: true, music: true, vib: true, shake: true, ctrl: 'swipe', joy: true, joyR: false, name: '' } };
+  return { v: 1, stars: {}, best: {}, relics: {}, last: 1, tut: false, up: {}, skins: { gold: 1 }, skin: 'gold', deep: 0, deepScore: 0, hard: {}, stats: { games: 0, kills: 0, gems: 0 }, set: { lang: 'he', theme: 'gold', style: 'modern', sound: true, music: true, vib: true, shake: true, diff: 0, ctrl: 'swipe', joy: true, joyR: false, name: '' } };
 }
 var D = defData();
 try { var raw = store.get(KEY); if (raw) { var p = JSON.parse(raw); if (p && p.v === 1) D = merge(defData(), p); } } catch (e) {}
@@ -2589,14 +2633,14 @@ var G = (function () {
   var run2 = null; // endless run: {d, seed, score, lives}
   function start(lv, rn) {
     run2 = rn || null; D.stats.games++;
-    if (run2) { var fl = E.genFloor(run2.d, run2.seed), wd = (fl.w - 1) * 9; n = 0; S = E.create(1, (Math.random() * 1e9) | 0, { L: fl, tone: wd + 1 + (run2.d * 5 + run2.seed) % 8, up: D.up }); if (run2.lives) S.lives = run2.lives; S.score = run2.score; }
-    else { n = lv; D.last = lv; S = E.create(lv, (Math.random() * 1e9) | 0, { up: D.up }); }
+    if (run2) { var fl = E.genFloor(run2.d, run2.seed), wd = (fl.w - 1) * 9; n = 0; S = E.create(1, (Math.random() * 1e9) | 0, { L: fl, tone: wd + 1 + (run2.d * 5 + run2.seed) % 8, up: D.up, diff: run2.diff }); if (run2.lives) S.lives = run2.lives; S.score = run2.score; }
+    else { n = lv; D.last = lv; S = E.create(lv, (Math.random() * 1e9) | 0, { up: D.up, diff: D.set.diff }); }
     save(); V = R.make(); V.maxD = slow.d; V.skin = D.skin; moved = false; endT = 0;
     if (cur() !== 'game') go('game'); else show('game');
     hud(); hint(); run = true; last = performance.now(); acc = 0; cancelAnimationFrame(raf); raf = requestAnimationFrame(loop); music.duck(false); music.play(track());
     toast(name(), 1700);
   }
-  function name() { return run2 ? T('floor_n', { n: run2.d }) + ' · ' + T('world' + S.world) : T('level', { n: n }) + ' · ' + T('l' + n); }
+  function name() { return (S.diff ? DIFI[S.diff] + ' ' : '') + (run2 ? T('floor_n', { n: run2.d }) + ' · ' + T('world' + S.world) : T('level', { n: n }) + ' · ' + T('l' + n)); }
   function hint() { var k = run2 ? run2.d === 1 ? 'h_end' : 'none' : 'h' + n; if (k === 'none') { $('hint').style.display = 'none'; return; } $('hint').innerHTML = '<div>' + (n === 1 || !LANG.en[k] ? T(D.set.ctrl === 'pad' ? 'hint_pad' : D.set.joy ? 'hint_joy' : 'hint_start') : T(k)) + '</div>' + (n === 1 && D.set.ctrl !== 'pad' ? '<small>' + T('hint_tap') + '</small>' : ''); $('hint').style.display = ''; }
   function toast(s, ms) { var e = $('toast'); e.textContent = s; e.classList.add('on'); clearTimeout(tT); tT = setTimeout(function () { e.classList.remove('on'); }, ms || 1500); }
   function hud() {
@@ -2637,7 +2681,7 @@ var G = (function () {
   function halt() { run = false; cancelAnimationFrame(raf); raf = 0; }
   function finish() {
     if (cur() !== 'game' || !S || !S.over) return; run = false; music.duck(true); if (run2) { endFloor(); return; } var w = S.over === 1, rec = S.score > (D.best[n] || 0), h;
-    var won = 0; if (w) { won = Math.round((12 + 4 * S.stars + Math.min(24, S.score / 300) + (S.stars === 3 && (D.stars[n] || 0) < 3 ? 15 : 0) + (S.L.boss ? 40 : 0)) * (1 + .25 * (D.up.luck || 0))); D.coins += won; }
+    var won = 0; if (w) { won = Math.round((12 + 4 * S.stars + Math.min(24, S.score / 300) + (S.stars === 3 && (D.stars[n] || 0) < 3 ? 15 : 0) + (S.L.boss ? 40 : 0)) * (1 + .25 * (D.up.luck || 0)) * (1 + .5 * S.diff)); if (S.diff) D.hard[n] = Math.max(D.hard[n] || 0, S.diff); D.coins += won; }
     if (w) { D.stars[n] = Math.max(D.stars[n] || 0, S.stars); if (S.relic) D.relics[n] = 1; D.last = Math.min(E.LEVELS.length, n + 1); } if (rec) D.best[n] = S.score; save();
     var row = function (ok, k) { return '<div class="goal ' + (ok ? 'ok' : '') + '"><span>★</span>' + T(k) + '</div>'; };
     h = '<h3>' + (w ? S.L.boss ? T('boss_win' + (S.world > 1 ? S.world : '')) : T('win_title') : T('lose_title')) + '</h3>';
@@ -2651,13 +2695,13 @@ var G = (function () {
     if (q('#eNext')) q('#eNext').onclick = function () { closeModal(m); start(n + 1); }; q('#eAgain').onclick = function () { closeModal(m); start(n); }; q('#eHome').onclick = function () { closeModal(m); leave(); };
   }
   function endFloor() {
-    var w = S.over === 1, d = run2.d, r = run2, h, won = w ? Math.round((8 + Math.min(22, d * 1.5)) * (1 + .25 * (D.up.luck || 0))) : 0, best = D.deep || 0, m, q;
+    var w = S.over === 1, d = run2.d, r = run2, h, won = w ? Math.round((8 + Math.min(22, d * 1.5)) * (1 + .25 * (D.up.luck || 0)) * (1 + .5 * S.diff)) : 0, best = D.deep || 0, m, q;
     r.score = S.score; r.lives = Math.min(3 + (D.up.life || 0), S.lives + (d % 3 === 0 ? 1 : 0)); D.coins += won; r.coins = (r.coins || 0) + won; if (w && d > best) D.deep = d; if (r.score > (D.deepScore || 0)) D.deepScore = r.score; save();
     h = '<div style="font-size:46px">' + (w ? '⛏️' : '💥') + '</div><h3>' + (w ? T('floor_done', { n: d }) : T('end_over')) + '</h3>' + (w ? '' : '<p>' + T('end_reach', { n: d }) + '</p>') + (d > best && w ? '<p style="color:var(--acc);font-weight:800;margin:4px">' + T('new_record') + '</p>' : '') + (w && d % 3 === 0 ? '<p style="margin:4px">❤️ ' + T('floor_life') + '</p>' : '');
     h += '<div class="stat"><span>' + T('score') + '</span><b><bdi>' + r.score.toLocaleString('en-US') + '</bdi></b></div><div class="stat"><span>🪙 ' + T('coins') + '</span><b><bdi>+' + (w ? won : r.coins) + '</bdi></b></div><div class="stat"><span>' + T('deepest') + '</span><b><bdi>' + D.deep + '</bdi></b></div><div class="btns"><button class="btn pri" id="eNext">' + (w ? '⬇️ ' + T('deeper') : '↻ ' + T('retry')) + '</button><button class="btn" id="eHome">' + T('home') + '</button></div>';
     m = modal(h, { dismiss: false, onBack: function () { closeModal(m); leave(); } }); q = m.el; q.querySelector('#eNext').onclick = function () { closeModal(m); if (w) { r.d++; start(0, r); } else endless(); }; q.querySelector('#eHome').onclick = function () { closeModal(m); leave(); };
   }
-  function endless() { start(0, { d: 1, seed: (Math.random() * 1e6) | 0, score: 0, lives: 0 }); }
+  function endless() { start(0, { d: 1, seed: (Math.random() * 1e6) | 0, score: 0, lives: 0, diff: D.set.diff }); }
   function leave() { halt(); music.duck(false); music.play('menu'); if (cur() === 'game') nav.pop(); if (cur() === 'home' && !run2) nav.push('levels'); show(cur()); syncHistory(); }
   function pauseMenu() {
     if (!S || S.over || modals.length) return; run = false; music.duck(true);
@@ -2707,6 +2751,7 @@ function migrate() { // players from 0.1 get coins for the stars and treasures t
   if (typeof D.coins !== 'number') { D.coins = totalStars() * 10 + relicCount() * 5; }
   if (D.stars[D.last] && D.last < E.LEVELS.length && D.last % 9 === 0) D.last++;
 }
+var DIFI = ['⛏️', '🔥', '💀'];
 function setStyle(s) { D.set.style = s || (D.set.style === 'retro' ? 'modern' : 'retro'); save(); applyTheme(); }
 
 /* ───── screens ───── */
@@ -2714,14 +2759,14 @@ function today() { var d = new Date(); return d.getFullYear() * 10000 + (d.getMo
 function totalStars() { var n = 0; for (var k in D.stars) n += D.stars[k]; return n; }
 function opened(n) { return n === 1 || D.stars[n - 1] > 0; }
 function relicCount() { return Object.keys(D.relics).length; }
-function rulesHTML() { return ['🚜', '💎', '💰', '🪙', '👾', '🔥', '🍒', '🧨', '⭐', '🧊', '👻', '🛒', '🌋', '👹', '♾️'].map(function (ic, i) { return '<p><span class="ic">' + ic + '</span>' + esc(T('r' + (i + 1))) + '</p>'; }).join(''); }
+function rulesHTML() { return ['🚜', '💎', '💰', '🪙', '👾', '🔥', '🍒', '🧨', '⭐', '🧊', '👻', '🛒', '🌋', '👹', '♾️', '💀'].map(function (ic, i) { return '<p><span class="ic">' + ic + '</span>' + esc(T('r' + (i + 1))) + '</p>'; }).join(''); }
 function rulesModal() { var m = modal('<h3>' + T('r_title') + '</h3><div class="rules" style="text-align:start">' + rulesHTML() + '</div><div class="btns"><button class="btn pri" id="rOk">' + T('ok') + '</button></div>'); m.el.querySelector('#rOk').onclick = function () { closeModal(m); }; }
 function homeStyleBtn() { $('hStyle').textContent = D.set.style === 'retro' ? '✨' : '🕹️'; }
 var RENDER = {
-  home: function () { var nx = D.last; while (nx > 1 && !opened(nx)) nx--; var done = D.stars[E.LEVELS.length] > 0; $('hPlayT').textContent = totalStars() ? (done ? T('all_done') : T('continue_lv', { n: nx })) : T('play'); $('hPlaySub').textContent = T('l' + (done ? 1 : nx)); $('hPlay').onclick = function () { sfx.click(); G.start(done ? 1 : nx); }; $('hMapSub').innerHTML = '<bdi>★ ' + totalStars() + '/' + E.LEVELS.length * 3 + '</bdi>'; $('hMusSub').textContent = T('found_n', { a: relicCount(), b: E.LEVELS.length }); $('hShopSub').innerHTML = '🪙 <bdi>' + D.coins + '</bdi>'; $('hEndSub').innerHTML = D.deep ? T('deepest') + ' <bdi>' + D.deep + '</bdi>' : T('end_sub'); homeStyleBtn(); },
+  home: function () { var nx = D.last; while (nx > 1 && !opened(nx)) nx--; var done = D.stars[E.LEVELS.length] > 0; $('hPlayT').textContent = totalStars() ? (done ? T('all_done') : T('continue_lv', { n: nx })) : T('play'); $('hPlaySub').textContent = T('l' + (done ? 1 : nx)) + (D.set.diff ? ' · ' + DIFI[D.set.diff] + ' ' + T('diff' + D.set.diff) : ''); $('hPlay').onclick = function () { sfx.click(); G.start(done ? 1 : nx); }; $('hMapSub').innerHTML = '<bdi>★ ' + totalStars() + '/' + E.LEVELS.length * 3 + '</bdi>'; $('hMusSub').textContent = T('found_n', { a: relicCount(), b: E.LEVELS.length }); $('hShopSub').innerHTML = '🪙 <bdi>' + D.coins + '</bdi>'; $('hEndSub').innerHTML = D.deep ? T('deepest') + ' <bdi>' + D.deep + '</bdi>' : T('end_sub'); homeStyleBtn(); },
   levels: function () {
     $('lvStars').innerHTML = '<bdi>★ ' + totalStars() + '/' + E.LEVELS.length * 3 + '</bdi>'; var h = '', c;
-    for (var i = 1; i <= E.LEVELS.length; i++) { var o = opened(i), s = D.stars[i] || 0, b = E.LEVELS[i - 1].boss, wd = E.LEVELS[i - 1].w || 1; if (i === 1 || wd !== (E.LEVELS[i - 2].w || 1)) h += (i > 1 ? '</div>' : '') + '<div class="shaft w' + wd + '"><h3>' + T('world' + wd) + '</h3>'; c = 'lv' + (o ? '' : ' lock') + (b ? ' boss' : '') + (s ? ' done' : o ? ' cur' : ''); h += '<button class="' + c + '" data-lv="' + i + '"><span class="ln">' + (b ? '👑' : o ? (i - 1) % 9 + 1 : '🔒') + '</span><span class="lt2"><b>' + T('l' + i) + '</b><small>' + T('depth', { n: '<bdi>-' + i * 25 + '</bdi>' }) + (D.best[i] ? ' · ' + T('best') + ' <bdi>' + D.best[i].toLocaleString('en-US') + '</bdi>' : '') + '</small></span><span class="ls">' + (D.relics[i] ? '<i class="chest"></i>' : '') + '<em>' + '★★★'.slice(0, s) + '<u>' + '★★★'.slice(s) + '</u></em></span></button>'; }
+    for (var i = 1; i <= E.LEVELS.length; i++) { var o = opened(i), s = D.stars[i] || 0, b = E.LEVELS[i - 1].boss, wd = E.LEVELS[i - 1].w || 1; if (i === 1 || wd !== (E.LEVELS[i - 2].w || 1)) h += (i > 1 ? '</div>' : '') + '<div class="shaft w' + wd + '"><h3>' + T('world' + wd) + '</h3>'; c = 'lv' + (o ? '' : ' lock') + (b ? ' boss' : '') + (s ? ' done' : o ? ' cur' : ''); h += '<button class="' + c + '" data-lv="' + i + '"><span class="ln">' + (b ? '👑' : o ? (i - 1) % 9 + 1 : '🔒') + '</span><span class="lt2"><b>' + T('l' + i) + '</b><small>' + T('depth', { n: '<bdi>-' + i * 25 + '</bdi>' }) + (D.best[i] ? ' · ' + T('best') + ' <bdi>' + D.best[i].toLocaleString('en-US') + '</bdi>' : '') + '</small></span><span class="ls">' + '<span class="lb">' + (D.hard[i] ? '<span>' + DIFI[D.hard[i]] + '</span>' : '') + (D.relics[i] ? '<i class="chest"></i>' : '') + '</span>' + '<em>' + '★★★'.slice(0, s) + '<u>' + '★★★'.slice(s) + '</u></em></span></button>'; }
     $('lgrid').innerHTML = h + '</div><p class="mut" style="text-align:center">' + T('more_soon') + '</p>'; var q = $('lgrid').querySelector('.cur'); if (q) q.scrollIntoView({ block: 'center' });
   },
   museum: function () { $('muCount').innerHTML = '<bdi>' + relicCount() + '/' + E.LEVELS.length + '</bdi>'; $('muBody').innerHTML = '<div class="card">' + T('museum_d') + '</div><div class="mgrid">' + E.LEVELS.map(function (l, i) { var g = D.relics[i + 1]; return '<div class="mi ' + (g ? '' : 'lock') + '"><canvas></canvas><b>' + (g ? T('t' + (i + 1)) : '???') + '</b><small>' + T('find_in', { n: i + 1 }) + '</small></div>'; }).join('') + '</div>'; $('muBody').querySelectorAll('canvas').forEach(function (c, i) { R.drawRelic(c, i, !D.relics[i + 1], 104); }); },
@@ -2740,6 +2785,7 @@ function renderSettings() {
   var s = D.set, chip = function (a, v, on, t) { return '<button class="chip ' + (on ? 'on' : '') + '" data-' + a + '="' + v + '">' + t + '</button>'; }, tg = function (k, ic, t) { return '<div class="sw"><span>' + ic + ' ' + T(t) + '</span><button class="tg2 ' + (s[k] ? 'on' : '') + '" data-tog="' + k + '" aria-label="' + k + '"></button></div>'; };
   var h = '<div class="card"><div class="fld"><label>' + T('s_name') + '</label><input id="sName" maxlength="30" placeholder="' + esc(T('s_name_ph')) + '" value="' + esc(s.name || '') + '"></div>';
   h += '<div class="fld"><label>' + T('s_style') + '</label><div class="chips">' + chip('style', 'modern', s.style === 'modern', '✨ ' + T('style_modern')) + chip('style', 'retro', s.style === 'retro', '🕹️ ' + T('style_retro')) + '</div></div>';
+  h += '<div class="fld"><label>' + T('s_diff') + '</label><div class="chips">' + [0, 1, 2].map(function (d) { return chip('diff', d, s.diff === d, DIFI[d] + ' ' + T('diff' + d)); }).join('') + '</div><p class="mut" style="margin:8px 0 0;line-height:1.5">' + T('diff' + s.diff + '_d') + '</p></div>';
   h += '<div class="fld"><label>' + T('s_lang') + '</label><div class="chips">' + ['he', 'en', 'ru', 'es', 'ar'].map(function (l) { return chip('lang', l, s.lang === l, LANG[l].name); }).join('') + '</div></div>';
   h += '<div class="fld"><label>' + T('s_theme') + '</label><div class="chips">' + THEMES.map(function (l) { return chip('theme', l, s.theme === l, T('th_' + l)); }).join('') + '</div></div>';
   h += '<div class="fld"><label>' + T('s_ctrl') + '</label><div class="chips">' + chip('ctrl', 'swipe', s.ctrl === 'swipe', '👆 ' + T('ctrl_swipe')) + chip('ctrl', 'pad', s.ctrl === 'pad', '🎮 ' + T('ctrl_pad')) + '</div></div>';
@@ -2750,7 +2796,8 @@ function renderSettings() {
   $('sReset').onclick = function () { confirmBox(T('reset_c1'), function () { confirmBox(T('reset_c2'), function () { store.del(KEY); D = defData(); D.tut = true; migrate(); save(); applyLang(); applyTheme(); renderSettings(); }); }); };
 }
 document.addEventListener('click', function (e) {
-  var b, k; ['lang', 'theme', 'ctrl', 'style'].forEach(function (a) { b = e.target.closest('[data-' + a + ']'); if (!b || !b.classList.contains('chip')) return; D.set[a] = b.getAttribute('data-' + a); save(); applyLang(); applyTheme(); renderSettings(); });
+  var b, k; b = e.target.closest('[data-diff]'); if (b && b.classList.contains('chip')) { D.set.diff = +b.getAttribute('data-diff'); save(); sfx.click(); renderSettings(); return; }
+  ['lang', 'theme', 'ctrl', 'style'].forEach(function (a) { b = e.target.closest('[data-' + a + ']'); if (!b || !b.classList.contains('chip')) return; D.set[a] = b.getAttribute('data-' + a); save(); applyLang(); applyTheme(); renderSettings(); });
   b = e.target.closest('[data-tog]'); if (b) { k = b.getAttribute('data-tog'); D.set[k] = !D.set[k]; save(); b.classList.toggle('on', D.set[k]); if (k === 'joy' || k === 'joyR') { applyTheme(); renderSettings(); } if (k === 'sound' && D.set.sound) sfx.click(); if (k === 'vib') vib(30); if (k === 'music') { if (D.set.music) music.resume(); else music.stop(); } }
 });
 function exportBackup() {

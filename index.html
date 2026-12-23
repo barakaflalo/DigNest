@@ -327,7 +327,95 @@ body.retro .jb{border-color:#5555ff}body.retro .jk{background:#ffff55;box-shadow
 <div class="snack" id="snack"></div>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
 <script>/* =====================================================================
-   NestLink 1.3 — AppNest online multiplayer module (WebRTC via PeerJS)
+   NestRelay 1.0 — a detour for NestLink when two phones cannot reach each
+   other directly (router isolation, carrier NAT). Small MQTT 3.1.1 client
+   over WebSocket; every payload is AES-GCM encrypted with a key made from
+   the room code. Connections look like PeerJS data connections:
+   { open, send(obj), on(event, fn), close() }.
+   ===================================================================== */
+const NestRelay = (() => {
+  const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt']   // best first (measured from Israel);
+  const te = new TextEncoder(), td = new TextDecoder();
+  const rid = () => Math.random().toString(36).slice(2, 12);
+  const str = s => { const b = te.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+  function packet(type, head, body) {
+    let n = head.length + (body ? body.length : 0); const len = [];
+    do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; len.push(d); } while (n);
+    const out = new Uint8Array(1 + len.length + head.length + (body ? body.length : 0));
+    out[0] = type; out.set(len, 1); out.set(head, 1 + len.length); if (body) out.set(body, 1 + len.length + head.length);
+    return out;
+  }
+  function line(url, topics, onMsg, onState) {           // one broker, kept alive
+    let ws = null, up = false, dead = false, ping = 0, retry = 0, buf = new Uint8Array(0), pong = 0;
+    const set = v => { if (up !== v) { up = v; onState(v); } };
+    function open() {
+      clearTimeout(retry); if (dead) return;
+      try { ws = new WebSocket(url, 'mqtt'); } catch (e) { retry = setTimeout(open, 4000); return; }
+      const me = ws; ws.binaryType = 'arraybuffer'; buf = new Uint8Array(0);
+      const giveUp = setTimeout(() => { if (me === ws && !up) me.close(); }, 9000);
+      ws.onopen = () => me.send(packet(0x10, [...str('MQTT'), 4, 2, 0, 60, ...str('nest' + rid() + rid())]));
+      ws.onmessage = e => { const a = new Uint8Array(e.data), b = new Uint8Array(buf.length + a.length); b.set(buf); b.set(a, buf.length); buf = b; parse(me); };
+      ws.onerror = () => {};
+      ws.onclose = () => { clearTimeout(giveUp); if (me !== ws) return; clearInterval(ping); ws = null; set(false); if (!dead) retry = setTimeout(open, 2000); };
+    }
+    function parse(me) {
+      for (;;) {
+        let n = 0, m = 1, i = 1; if (buf.length < 2) return;
+        for (;;) { if (i >= buf.length) return; const d = buf[i++]; n += (d & 127) * m; m *= 128; if (!(d & 128)) break; }
+        if (buf.length < i + n) return;
+        const t = buf[0] >> 4, b = buf.slice(i, i + n); buf = buf.slice(i + n);
+        if (t === 2) { if (b[1]) { me.close(); return; } me.send(packet(0x82, [0, 1, ...topics.flatMap(x => [...str(x), 0])])); }
+        else if (t === 9) { pong = Date.now(); clearInterval(ping); ping = setInterval(() => { if (Date.now() - pong > 45000) { me.close(); return; } try { me.send(new Uint8Array([0xc0, 0])); } catch (e) {} }, 15000); set(true); }
+        else if (t === 13) pong = Date.now();
+        else if (t === 3) { const l = b[0] << 8 | b[1]; onMsg(b.slice(2 + l)); }
+      }
+    }
+    open();
+    return {
+      get up() { return up; }, backed: () => !!ws && ws.bufferedAmount > 24000,
+      pub: (topic, body) => { if (up) try { ws.send(packet(0x30, str(topic), body)); } catch (e) {} },
+      kick: () => { if (dead) return; if (ws) { const w = ws; ws = null; clearInterval(ping); try { w.close(); } catch (e) {} set(false); } open(); },
+      stop: () => { dead = true; clearTimeout(retry); clearInterval(ping); if (ws) { const w = ws; ws = null; setTimeout(() => { try { w.close(); } catch (e) {} }, 150); } }
+    };
+  }
+  /* role 'host': onConn(conn) for every guest who asks in · role 'guest': onConn(conn) once the host has answered */
+  function create(o) {
+    const me = rid(), conns = {}, lines = []; let key = null, base = '', stopped = false, syn = 0, out = Promise.resolve(), inn = Promise.resolve();
+    const host = o.role === 'host';
+    function seal(ln, topic, m) {
+      out = out.then(async () => { const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(JSON.stringify(m)))), b = new Uint8Array(12 + c.length); b.set(iv); b.set(c, 12); ln.pub(topic, b); }).catch(() => {});
+    }
+    function conn(ln, other) {
+      const h = {}, c = { open: true, relay: true, peer: 'relay-' + other, ln, other, on: (k, f) => { (h[k] = h[k] || []).push(f); }, emit: (k, a) => (h[k] || []).forEach(f => f(a)),
+        send: d => { if (c.open) seal(ln, base + (host ? '/g/' + other : '/h'), { f: me, d }); }, backed: () => ln.backed(),
+        close: quiet => { if (!c.open) return; if (!quiet) seal(ln, base + (host ? '/g/' + other : '/h'), { f: me, x: 1 }); c.open = false; if (conns[other] === c) delete conns[other]; setTimeout(() => c.emit('close'), 0); } };
+      return c;
+    }
+    function got(ln, raw) {
+      inn = inn.then(async () => {
+        let m; try { m = JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12)))); } catch (e) { return; }
+        if (stopped || !m || !m.f) return; let c = conns[m.f];
+        if (m.s && host) { if (!c || !c.open || c.ln !== ln) { if (c) c.close(true); c = conns[m.f] = conn(ln, m.f); o.onConn(c); } seal(ln, base + '/g/' + m.f, { f: me, a: 1 }); return; }
+        if (m.a && !host) { if (!Object.keys(conns).length) { clearInterval(syn); c = conns[m.f] = conn(ln, m.f); o.onConn(c); } return; }
+        if (!c || c.ln !== ln) return;
+        if (m.x) { c.close(true); return; } if (m.d) c.emit('data', m.d);
+      });
+    }
+    function ask() { clearInterval(syn); let k = 0; const f = () => { if (stopped || Object.keys(conns).length) return; const n = k++, up = n < 4 ? lines.slice(0, 1).filter(l => l.up) : lines.filter(l => l.up); if (up.length) seal(up[Math.floor(n / 4) % up.length], base + '/h', { f: me, s: 1 }); }; f(); syn = setInterval(f, 1000); }
+    (async () => {
+      const dig = async s => new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(s)));
+      const id = await dig('nest-room|' + o.app + '|' + o.code), k = await dig('nest-key|' + o.app + '|' + o.code + '|' + o.app);
+      key = await crypto.subtle.importKey('raw', k, 'AES-GCM', false, ['encrypt', 'decrypt']); base = 'appnest/' + Array.from(id.slice(0, 16), x => x.toString(16).padStart(2, '0')).join('');
+      if (stopped) return;
+      (o.brokers || BROKERS).forEach(u => { const ln = line(u, [base + (host ? '/h' : '/g/' + me)], raw => got(ln, raw), v => { if (!v) for (const q in conns) if (conns[q].ln === ln) conns[q].close(true); if (o.onState) o.onState(); }); lines.push(ln); });
+      if (!host) ask();
+    })();
+    return { ask, wake: () => lines.forEach(l => l.kick()), get up() { return lines.some(l => l.up); }, stop: () => { for (const q in conns) conns[q].close(); clearInterval(syn); stopped = true; out.then(() => lines.forEach(l => l.stop())); } };
+  }
+  return { create };
+})();
+/* =====================================================================
+   NestLink 1.4 — AppNest online multiplayer module (WebRTC via PeerJS)
    One file, drop into any AppNest game. No server of our own:
    - a public PeerJS server only introduces the phones; game data, voice
      and voice messages then travel directly phone-to-phone.
@@ -343,6 +431,9 @@ body.retro .jb{border-color:#5555ff}body.retro .jk{background:#ffff55;box-shadow
         After a reconnect, if the other side already got more messages than we
         remember sending (we restored an older saved session), numbering continues
         after theirs instead of being silently ignored.
+   1.4: opt.relay — when the phones cannot reach each other directly within a few seconds,
+        the room goes through NestRelay (encrypted). No live calls there: push-to-talk
+        is sent as a short voice message when the button is let go. api.relayed tells.
    1.3: the room survives the host leaving the screen (sending the invite in WhatsApp!):
         a lost line to the introduction server is not an error — we reconnect with the
         same code and the same token, at once when the page is visible again. The code
@@ -363,7 +454,7 @@ const NestLink = (() => {
   const unb64 = s => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
 
   function create(opt) {
-    const L = { status: 'off', lastErr: null, peer: null, conns: {}, retry: null, chunks: {}, calls: {}, audio: {}, mic: null, talking: false, openMic: false, rec: null, seen: {}, hb: {}, hbT: null, problem: null, fails: 0, idFails: 0, tried: 0, wanted: 0, hidden: 0 };
+    const L = { status: 'off', lastErr: null, peer: null, conns: {}, retry: null, chunks: {}, calls: {}, audio: {}, mic: null, talking: false, openMic: false, rec: null, seen: {}, hb: {}, hbT: null, problem: null, fails: 0, idFails: 0, tried: 0, wanted: 0, hidden: 0, relay: null, since: 0, ptt: false };
     let S = null;                                         // the session — owned and persisted by the game
     const ev = (k, ...a) => { try { opt[k] && opt[k](...a); } catch (e) { console.error(e); } };
     const persist = () => ev('persist', S);
@@ -383,10 +474,11 @@ const NestLink = (() => {
 
     /* ---------- starting ---------- */
     async function start(session) {
-      close(true); S = session; if (!S.token) S.token = uid() + uid(); persist(); L.tried = Date.now();
+      close(true); S = session; if (!S.token) S.token = uid() + uid(); persist(); L.tried = L.since = Date.now(); if (isHost()) relayOn();
       L.hbT = setInterval(beat, 3000);                   // after close(), which clears it
       setStatus('connecting');
-      if (!(await loadPeer())) { setStatus('error', 'load'); return false; }
+      if (!(await loadPeer())) { if (!opt.relay || !S) { setStatus('error', 'load'); return false; } relayOn(); return true; }
+      if (S !== session) return false;
       const peer = L.peer = new Peer(isHost() ? roomId(S.code) : undefined, Object.assign(peerOpts(), { token: S.token }));
       peer.on('open', id => {
         L.fails = 0; L.idFails = 0; if (L.problem === 'net') L.problem = null;
@@ -412,13 +504,24 @@ const NestLink = (() => {
     }
     function join(code) { let id = uid(); try { const k = 'nl_' + code.toUpperCase(); id = sessionStorage.getItem(k) || id; sessionStorage.setItem(k, id); } catch (e) {} return start({ role: 'guest', code: code.toUpperCase(), seat: null, cid: id, roster: [], links: {} }); }
     function resume(session) { return start(session); }
+    const forced = typeof location !== 'undefined' && /[?&]relay=1/.test(location.search);   // tests: pretend there is no direct way
+    function relayOn() {
+      if (!opt.relay || L.relay || !S) return;
+      const q = new URLSearchParams(location.search).get('relayhost');
+      L.relay = NestRelay.create({ app: opt.app || 'nest', code: S.code, role: S.role, brokers: q ? q.split(',') : undefined, onConn: c => {
+        if (!isHost() && L.conns[0] && L.conns[0].open) { c.close(); return; }
+        attach(c, isHost() ? null : 0);
+      } });
+    }
+    const relayed = () => Object.values(L.conns).some(c => c.relay && c.open);
     function revive() {                                   // line to the introduction server is down → bring it back, same id
       const p = L.peer; if (!S || !p) return;
       if (p.destroyed || (!p.open && !p.disconnected && Date.now() - L.tried > 15000)) { if (!isOpen()) start(S); return; }
       if (p.disconnected) { L.tried = Date.now(); try { p.reconnect(); } catch (e) {} }
     }
     function wake() {                                     // the page is on screen again, or the network is back
-      if (!S || !L.peer) return;
+      if (S && L.relay && L.hidden && Date.now() - L.hidden > 8000 && !(isOpen() && !relayed())) L.relay.wake();
+      if (!S || !L.peer) { L.hidden = 0; return; }
       const away = L.hidden ? Date.now() - L.hidden : 99999, p = L.peer; L.hidden = 0;
       if (away > 8000 && !p.destroyed && p.open) { try { p.disconnect(); } catch (e) {} }   // the socket may be dead without knowing it
       revive(); if (!isHost() && !isOpen()) scheduleRetry();
@@ -428,7 +531,10 @@ const NestLink = (() => {
       window.addEventListener('online', wake);
     }
     function scheduleRetry() { clearTimeout(L.retry); if (S && !isHost() && !(L.conns[0] && L.conns[0].open)) L.retry = setTimeout(connectHost, L.wanted ? 9000 : 3000); }
-    function connectHost() { if (!L.peer || L.peer.destroyed || (L.conns[0] && L.conns[0].open)) return; if (!L.peer.open) { revive(); L.wanted = 0; scheduleRetry(); return; } if (!L.wanted) L.wanted = Date.now(); else if (Date.now() - L.wanted > 17000) { L.problem = 'slow'; setStatus('connecting', 'slow'); } attach(L.peer.connect(roomId(S.code), { reliable: true, serialization: 'json' }), 0); scheduleRetry(); }
+    function connectHost() {
+      if (!isHost() && S && !isOpen() && (forced || Date.now() - L.since > 6000)) { if (L.relay) L.relay.ask(); else relayOn(); }
+      if (forced) { scheduleRetry(); return; }
+      if (!L.peer || L.peer.destroyed || (L.conns[0] && L.conns[0].open)) return; if (!L.peer.open) { revive(); L.wanted = 0; scheduleRetry(); return; } if (!L.wanted) L.wanted = Date.now(); else if (Date.now() - L.wanted > 25000) { L.problem = 'slow'; setStatus('connecting', 'slow'); } attach(L.peer.connect(roomId(S.code), { reliable: true, serialization: 'json' }), 0); scheduleRetry(); }
 
     /* ---------- connections ---------- */
     function attach(c, seat) {
@@ -441,7 +547,7 @@ const NestLink = (() => {
         if (!m || !m.t) return;
         const key = isHost() ? mySeat : 0;                // 1.1 heartbeat: remember when we last heard from them
         if (key != null) L.seen[key] = Date.now();
-        if (m.t === 'ping') { if (key != null) L.hb[key] = 1; return; }
+        if (m.t === 'ping') { if (key != null) { L.hb[key] = 1; if (m.q > link(key).lastIn) rawTo(key, { t: 'need', have: link(key).lastIn }); } return; }   // 1.4: q = last number sent → a lost message is asked for again
         if (isHost() && m.t === 'hi') {                   // a guest introduces itself → give it a seat (same seat when it comes back)
           let p = S.roster.find(x => x.cid === m.cid);
           if (!p && S.roster.length >= max()) { p = S.roster.find(x => x.seat && !x.online); if (p) { p.cid = m.cid; delete S.links[p.seat]; } }   // 1.2: a friend who reopened the page gets the empty seat back
@@ -475,7 +581,7 @@ const NestLink = (() => {
       });
       const gone = () => {
         if (isHost()) { if (mySeat == null || L.conns[mySeat] !== c) return; delete L.conns[mySeat]; const p = rosterEntry(mySeat); if (p) p.online = false; persist(); broadcastRoster(); setStatus(Object.keys(L.conns).length ? 'open' : 'waiting'); }
-        else { if (L.conns[0] !== c) return; delete L.conns[0]; setStatus('reconnecting'); scheduleRetry(); }
+        else { if (L.conns[0] !== c) return; delete L.conns[0]; L.since = c.relay ? 0 : Date.now(); setStatus('reconnecting'); scheduleRetry(); }
         stopAudioFrom(mySeat);
       };
       c.on('close', gone); c.on('error', gone);
@@ -522,7 +628,7 @@ const NestLink = (() => {
     }
     function fast(d) {                                    // false = the line is backed up, try again with fresher state
       if (!S) return false;
-      for (const s in L.conns) { const c = L.conns[s], dc = c && c.dataChannel; if (dc && dc.bufferedAmount > 24000 || c && c.bufferSize > 2) return false; }
+      for (const s in L.conns) { const c = L.conns[s], dc = c && c.dataChannel; if (c && c.backed && c.backed() || dc && dc.bufferedAmount > 24000 || c && c.bufferSize > 2) return false; }
       rawAll({ t: 'f', d }); return true;
     }
     function emoji(e) { if (S) rawAll({ t: 'emo', e, from: S.seat }); }
@@ -556,12 +662,16 @@ const NestLink = (() => {
     }
     function stopAudioFrom(seat) { const a = L.audio[seat]; if (a) { a.srcObject = null; a.remove(); delete L.audio[seat]; } const c = L.calls[seat]; if (c) { try { c.close(); } catch (e) {} delete L.calls[seat]; } }
     async function talk(on) {
+      if (relayed()) {                                    // walkie-talkie: record while held, send on release
+        L.ptt = on; if (!on) { recStop(); rawAll({ t: 'talk', on: false, from: S.seat }); return true; }
+        const ok = await recStart(20); if (ok) { rawAll({ t: 'talk', on: true, from: S.seat }); if (!L.ptt) recStop(); } return ok;
+      }
       if (on && !(await micOn())) return false;
       if (!L.mic) return false;
       L.talking = on || L.openMic; L.mic.getAudioTracks().forEach(t => t.enabled = L.talking);
       rawAll({ t: 'talk', on: L.talking, from: S.seat }); return true;
     }
-    async function setOpenMic(on) { L.openMic = on; if (on && !(await micOn())) { L.openMic = false; return false; } return talk(on); }
+    async function setOpenMic(on) { if (on && relayed()) { ev('onRelayNoLive'); return false; } L.openMic = on; if (on && !(await micOn())) { L.openMic = false; return false; } return talk(on); }
 
     /* ---------- voice messages ---------- */
     async function recStart(maxSec) {
@@ -598,8 +708,9 @@ const NestLink = (() => {
     function beat() {
       if (!S) return;
       const now = Date.now(); revive();
+      if (!isHost() && !isOpen()) { if (!L.peer) connectHost(); else if (!L.relay && now - L.since > 4000) relayOn(); }
       for (const k in L.conns) {
-        const s = +k; rawTo(s, { t: 'ping' });
+        const s = +k; rawTo(s, { t: 'ping', q: link(s).seq });
         if (!L.hb[s] || now - (L.seen[s] || now) < 10000) continue;
         L.hb[s] = 0; const c = L.conns[s]; delete L.conns[s]; try { c.close(); } catch (e) {}
         stopAudioFrom(s);
@@ -616,13 +727,14 @@ const NestLink = (() => {
       L.conns = {};
       if (L.mic) { L.mic.getTracks().forEach(t => t.stop()); L.mic = null; }
       L.calls = {}; L.talking = false;
+      if (L.relay) { L.relay.stop(); L.relay = null; }
       try { if (L.peer) L.peer.destroy(); } catch (e) {}
       L.peer = null; if (!keepSession) S = null; setStatus('off');
     }
 
     return {
       host, join, resume, close, send, sendTo, fast, emoji, isOpen, talk, setOpenMic, recStart, recStop,
-      get status() { return L.status; }, get error() { return L.lastErr; }, get problem() { return L.problem; }, get session() { return S; },
+      get status() { return L.status; }, get error() { return L.lastErr; }, get problem() { return L.problem; }, get relayed() { return relayed(); }, get session() { return S; },
       get seat() { return S ? S.seat : null; }, get roster() { return S ? S.roster : []; },
       get micReady() { return !!L.mic; }, get talking() { return L.talking; }, get openMic() { return L.openMic; }, get recording() { return !!L.rec; },
       inviteURL: () => location.origin + location.pathname + '?join=' + (S ? S.code : ''),
@@ -1902,6 +2014,8 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "on_search": "מחפשים את החדר… בדוק שהקוד נכון, ובקש מהחבר שהמשחק יהיה פתוח אצלו על המסך. נתחבר לבד.",
   "on_slow": "החדר נמצא, אבל הרשת לא נותנת לטלפונים להתחבר ישירות. נסו ששניכם תהיו על Wi-Fi.",
   "on_net": "אין כרגע קשר לשרת החיבור. ממשיכים לנסות…",
+  "on_relay": "מחוברים דרך שרת ביניים, כי הרשת לא מאפשרת חיבור ישיר",
+  "v_relay": "בחיבור הזה הקול עובד כמו ווקי-טוקי: לחץ, דבר ושחרר, והחבר ישמע מיד אחרי",
   "fire": "ירי",
   "share_text": "{name} מזמין אותך לחפור ב-DigNest:",
   "share_anon": "בוא לחפור איתי ב-DigNest:",
@@ -2286,6 +2400,8 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "on_search": "Looking for the room… Check the code, and ask your friend to have the game open on the screen. We’ll connect by ourselves.",
   "on_slow": "The room was found, but the network blocks a direct connection. Try with both phones on Wi-Fi.",
   "on_net": "Can’t reach the connection server right now. Still trying…",
+  "on_relay": "Connected through a relay server, because the network does not allow a direct link",
+  "v_relay": "On this connection voice works like a walkie-talkie: hold, talk, let go, and your friend hears it right after",
   "fire": "Fire",
   "share_text": "{name} invites you to dig in DigNest:",
   "share_anon": "Come dig with me in DigNest:",
@@ -2670,6 +2786,8 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "on_search": "Ищем комнату… Проверь код и попроси друга открыть игру на экране. Подключимся сами.",
   "on_slow": "Комната найдена, но сеть не даёт соединиться напрямую. Попробуйте оба через Wi-Fi.",
   "on_net": "Нет связи с сервером. Пробуем ещё…",
+  "on_relay": "Соединение через промежуточный сервер: сеть не даёт прямую связь",
+  "v_relay": "Здесь голос как рация: удерживай, говори, отпусти, и друг сразу услышит",
   "fire": "Огонь",
   "share_text": "{name} зовёт тебя копать в DigNest:",
   "share_anon": "Копай со мной в DigNest:",
@@ -3054,6 +3172,8 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "on_search": "Buscando la sala… Revisa el código y pide a tu amigo que tenga el juego abierto en pantalla. Nos conectaremos solos.",
   "on_slow": "La sala existe, pero la red impide la conexión directa. Probad los dos con Wi-Fi.",
   "on_net": "No hay conexión con el servidor. Seguimos intentando…",
+  "on_relay": "Conectados por un servidor intermedio: la red no permite la conexión directa",
+  "v_relay": "En esta conexión la voz va como un walkie-talkie: mantén, habla y suelta, y tu amigo lo oye enseguida",
   "fire": "Fuego",
   "share_text": "{name} te invita a excavar en DigNest:",
   "share_anon": "Ven a excavar conmigo en DigNest:",
@@ -3438,6 +3558,8 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
   "on_search": "نبحث عن الغرفة… تحقق من الرمز واطلب من صديقك فتح اللعبة على الشاشة. سنتصل تلقائيًا.",
   "on_slow": "وُجدت الغرفة لكن الشبكة تمنع الاتصال المباشر. جرّبا كلاكما عبر Wi-Fi.",
   "on_net": "لا اتصال بالخادم الآن. نواصل المحاولة…",
+  "on_relay": "متصلان عبر خادم وسيط لأن الشبكة لا تسمح باتصال مباشر",
+  "v_relay": "في هذا الاتصال يعمل الصوت كجهاز لاسلكي: اضغط وتحدث ثم اترك، فيسمعك صديقك بعدها",
   "fire": "إطلاق",
   "share_text": "{name} يدعوك للحفر في DigNest:",
   "share_anon": "تعال احفر معي في DigNest:",
@@ -3448,7 +3570,7 @@ window.DGR = { make: make, draw: draw, onEvents: onEvents, ART: ART, orient: ori
 <script>/* DigNest app shell (AppNest standard shell) */
 (function () {
 'use strict';
-var APP_VERSION = '0.5.1', E = window.DGE, R = window.DGR, KEY = 'dig_data';
+var APP_VERSION = '0.5.2', E = window.DGE, R = window.DGR, KEY = 'dig_data';
 var $ = function (id) { return document.getElementById(id); };
 
 /* ───── storage shim ───── */
@@ -3621,7 +3743,7 @@ var Net = {
   ensure: function () {
     if (this.link) return this.link; var self = this;
     this.link = NestLink.create({
-      app: 'dignest', version: APP_VERSION, maxPlayers: 2, name: function () { return D.set.name || ''; }, persist: function (s) { try { if (s && s.role === 'host') localStorage.setItem('dig_room', JSON.stringify({ code: s.code, token: s.token, cid: s.cid, t: Date.now() })); } catch (e) {} },
+      app: 'dignest', relay: true, version: APP_VERSION, maxPlayers: 2, name: function () { return D.set.name || ''; }, persist: function (s) { try { if (s && s.role === 'host') localStorage.setItem('dig_room', JSON.stringify({ code: s.code, token: s.token, cid: s.cid, t: Date.now() })); } catch (e) {} },
       onStatus: function (st) {
         self.status = st;
         if (st === 'full' || st === 'error') { self.lastFail = st; setTimeout(function () { if (self.status === st && !G.net()) { self.leave(); self.render(); } }, 0); }
@@ -3632,7 +3754,7 @@ var Net = {
       onMessage: function (m) { self.onMessage(m); }, onFast: function (m) { if (m) G.onNet(m); },
       onTalk: function (seat, on) { var p = self.roster.filter(function (x) { return x.seat === seat; })[0], e = $('talking'); if (e) e.textContent = on ? '🎙 ' + T('v_talking', { n: (p && p.name) || T('friend') }) : ''; $('gTalk').classList.toggle('hear', on); },
       onVoiceMsg: function (url, sec, seat, mine) { if (!mine) { var a = new Audio(url); a.play().catch(function () { snack('🔈 ' + T('v_tap'), 4000); }); } },
-      onMicError: function () { snack(T('v_denied')); }, onVersion: function () { snack(T('on_ver'), 4000); }
+      onRelayNoLive: function () { snack(T('v_relay'), 4200); }, onMicError: function () { snack(T('v_denied')); }, onVersion: function () { snack(T('on_ver'), 4000); }
     });
     return this.link;
   },
@@ -3673,10 +3795,10 @@ function renderOnline() {
     h += '<div class="card" style="text-align:center"><div class="mut">' + T('on_code') + '</div><div class="ncode" dir="ltr">' + esc(sess.code || '') + '</div>' + (isHost ? '<div class="row" style="margin-top:10px"><button class="btn sm" id="nWa" style="flex:1">💬 ' + T('on_invite') + '</button><button class="btn sm" id="nCp" style="flex:1">🔗 ' + T('on_copy') + '</button></div><p class="mut" style="margin:10px 0 0">' + T('on_keep') + '</p>' : '') + '</div><div class="card">';
     seats.forEach(function (p) { var ro = T(p.seat === 0 ? 'seat_host' : 'seat_guest'); h += '<div class="seat"><span class="dot ' + (p.online ? 'on' : '') + '"></span><b>' + esc(p.name || ro) + '</b><span class="mut">' + ro + (p.voice ? ' 🎙' : '') + '</span></div>'; });
     if (seats.length < 2) h += '<div class="seat" style="opacity:.6"><span class="dot"></span>' + T('seat_empty') + '</div>';
-    h += '<p class="mut" style="margin:8px 0 0">' + ({ connecting: T('on_connecting'), waiting: T('on_waiting'), open: T('on_open'), reconnecting: T('on_reconn'), notfound: T('on_search') }[st] || '') + '</p>' + (st !== 'open' && (L.problem === 'slow' || L.problem === 'net') ? '<p style="margin:8px 0 0;font-weight:700;color:var(--acc)">' + T('on_' + L.problem) + '</p>' : '') + '</div>';
+    h += '<p class="mut" style="margin:8px 0 0">' + ({ connecting: T('on_connecting'), waiting: T('on_waiting'), open: T('on_open'), reconnecting: T('on_reconn'), notfound: T('on_search') }[st] || '') + '</p>' + (st === 'open' && L.relayed ? '<p class="mut" style="margin:6px 0 0">↪️ ' + T('on_relay') + '</p>' : '') + (st !== 'open' && (L.problem === 'slow' || L.problem === 'net') ? '<p style="margin:8px 0 0;font-weight:700;color:var(--acc)">' + T('on_' + L.problem) + '</p>' : '') + '</div>';
     if (isHost) h += '<div class="modes">' + [['co', '🤝'], ['duel', '⚔️']].map(function (m) { return '<button class="card mode ' + (D.onMode === m[0] ? 'sel' : '') + '" data-mode="' + m[0] + '"><b>' + m[1] + ' ' + T('md_' + m[0]) + '</b><span class="mut">' + T('md_' + m[0] + '_d') + '</span></button>'; }).join('') + '</div><p class="mut" style="text-align:center;margin:0 0 10px">' + T('s_diff') + ': ' + DIFI[D.set.diff] + ' ' + T('diff' + D.set.diff) + '</p><button class="btn pri" id="nStart" ' + (ready ? '' : 'disabled') + '>⛏️ ' + T('start') + '</button>';
     else h += '<p style="text-align:center;font-weight:700">' + T('on_wait_host') + '</p>';
-    h += '<div class="voice"><button id="vPtt">🎙 ' + T('v_ptt') + '</button><button id="vOpen" class="' + (L.openMic ? 'dn' : '') + '">🔓 ' + T('v_open') + '</button><button id="vRec">⏺ ' + T('v_msg') + '</button></div><p class="mut" id="talking" style="text-align:center;min-height:18px"></p><p class="mut" style="text-align:center;font-size:12.5px">' + T('v_privacy') + '</p><button class="btn bad" id="nLeave" style="margin-top:6px">' + T('on_leave') + '</button>';
+    h += '<div class="voice"><button id="vPtt">🎙 ' + T('v_ptt') + '</button><button id="vOpen" class="' + (L.openMic ? 'dn' : '') + '">🔓 ' + T('v_open') + '</button><button id="vRec">⏺ ' + T('v_msg') + '</button></div><p class="mut" id="talking" style="text-align:center;min-height:18px"></p><p class="mut" style="text-align:center;font-size:12.5px">' + T(L.relayed ? 'v_relay' : 'v_privacy') + '</p><button class="btn bad" id="nLeave" style="margin-top:6px">' + T('on_leave') + '</button>';
   }
   $('onBody').innerHTML = h;
   if (q('nHost')) q('nHost').onclick = function () { ac(); Net.host(); }; if (q('nJoin')) q('nJoin').onclick = function () { var c = q('nCode').value.trim(); if (c.length >= 4) { ac(); Net.join(c); } };
@@ -3815,7 +3937,7 @@ var G = (function () {
     var now = performance.now(), ok = Net.status === 'open';
     if (net.wait > 0) { var c0 = Math.ceil(net.wait - .2); net.wait -= dt; var c1 = Math.ceil(net.wait - .2), cn = $('count'); if (c1 !== c0 || !cn.textContent && !net.shown) { net.shown = 1; cn.textContent = c1 > 0 ? c1 : T('go'); cn.className = 'count'; void cn.offsetWidth; cn.className = 'count on'; buzz(c1 > 0 ? 440 : 880, .14, .1); } if (net.wait <= 0) { setTimeout(function () { cn.textContent = ''; }, 500); net.seen = now; } hudNet(); return; }
     if (net.role === 'host') {
-      if (ok && !net.done) { acc += dt; while (acc >= E.DT && !S.over) { acc -= E.DT; E.step(S); } net.buf = net.buf.concat(S.ev); net.send -= dt; if (net.send <= 0 || S.over) { net.send = .05; var full = net.ver !== S.ver, vv = S.ver; if (Net.fast({ k: 'snap', m: E.snap(S, full, net.buf) })) { net.ver = vv; net.buf = []; } } }
+      if (ok && !net.done) { acc += dt; while (acc >= E.DT && !S.over) { acc -= E.DT; E.step(S); } net.buf = net.buf.concat(S.ev); net.send -= dt; if (net.send <= 0 || S.over) { net.send = Net.link && Net.link.relayed ? .07 : .05; var full = net.ver !== S.ver || Net.link && Net.link.relayed && now - (net.fullT || 0) > 1000, vv = S.ver; if (full) net.fullT = now; if (Net.fast({ k: 'snap', m: E.snap(S, full, net.buf) })) { net.ver = vv; net.buf = []; } } }
     } else if (now - net.seen < 1500) E.glide(S, dt);
     $('netWait').style.display = !ok || net.role === 'guest' && now - net.seen > 2500 && !net.done ? 'grid' : 'none';
     events(); fireUi(); var s0 = Math.ceil(S.tmax - S.t); if (s0 !== sec) { sec = s0; hudNet(); if (S.mode === 'duel' && s0 <= 5 && s0 > 0) buzz(880, .07, .08); }
